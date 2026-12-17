@@ -7,7 +7,7 @@
 | 参照与可核对机制 | 引入本作 | 代价及检查 |
 |---|---|---|
 | Evolve 的技术条件会横跨运输、冶炼等领域，解锁还可出现新的管理对象。[科技原文](https://github.com/pmotschmann/Evolve/blob/master/src/tech.js) | 分队要把指挥知识、适任军官、真实编制合在一起。研究页直接说明还缺哪一位人 | 前置多时容易迷路。点目标只露最近两项可执行前置 |
-| Evolve 有多种结束手段，收益组合随选择改变，岗位产出也受环境影响。[结算](https://github.com/pmotschmann/Evolve/blob/master/src/resets.js) · [岗位](https://github.com/pmotschmann/Evolve/blob/master/src/jobs.js) | 首卷可以留教案、路线或信誉担保。第二卷开局分别节省求师、侦察或押金 | 若总选省钱，改为三个互有负担的开局，不叠乘收益 |
+| Evolve 有多种结束手段，收益组合随选择改变，岗位产出也受环境影响。[结算](https://github.com/pmotschmann/Evolve/blob/master/src/resets.js) · [岗位](https://github.com/pmotschmann/Evolve/blob/master/src/jobs.js) | 首卷可以留批注书、旧图或旧旗。第二卷可查旧解法、提早看到一处地名或更换印章 | 若地图成为唯一选择，检查开局寻路信息是否不足。纪念物不叠乘收益 |
 | Trimps 在同屏组织食物、岗位、地图及跨轮保留项。[游戏页面](https://trimps.github.io/) | 同一行同时显示“在册、可用、在途”。离营全员抽走会让营地停课 | 签约前能否说出损失了哪一班课 |
 | Kittens Game 提供队列、日志过滤、暂停和存档入口。[游戏页面](https://kittensgame.com/web/) | 计划与回看分开。回归先看哪些命令未执行 | 观察玩家能否定位被药材短缺卡住的班次 |
 | Progress Knight 把生计支出、职业训练和生涯重开连在一起。[作者说明](https://github.com/ihtasham42/progress-knight#readme) | 职业由经历形成，失去队伍后可凭教学能力重新谋生 | 测试不杀敌能否成为分队教官 |
