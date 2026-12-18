@@ -1,4 +1,6 @@
 import { raidTarget } from './raids.js'
+import { flankBattle } from './flank.js'
+import { flankPolicies, observe, resolveWithdrawals } from './pursuit.js'
 import { tactics, caps, kitQuote, prepareKit } from './kit.js'
 import { fieldPoint, terrainAt, terrainNames } from './terrain.js'
 import { depotIssue, executeDepot, settleDepots, validDelivery, acceptShipment } from './depot.js'
@@ -62,6 +64,12 @@ export function createWorld() {
     bounties: {},
     worked: {},
     totals: {
+      merchantFights: 0,
+      merchantLosses: 0,
+      withdrawals: 0,
+      driven: 0,
+      flanks: 0,
+      flankWins: 0,
       kits: 0,
       kitSpent: 0,
       lines: 0,
@@ -111,6 +119,10 @@ export function command(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'flank' && typeof cmd.value === 'string' && Object.hasOwn(flankPolicies, cmd.value)) {
+    a.flank = cmd.value
+    return true
+  }
   if (type === 'tactic' && typeof cmd.value === 'string' && Object.hasOwn(tactics, cmd.value)) {
     a.tactic = cmd.value
     return true
@@ -448,14 +460,22 @@ function plan(w, a) {
   return circuit[a.waypoint]
 }
 
-function encounter(w, a, b) {
+function encounter(w, a, b, flank = false) {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
   if (!stats(a).ready || !stats(b).ready) return
   const before = stats(a).wounded
   const pos = fieldPoint(a.pos, b.pos)
-  const result = battle(a, b, a.stance, pos)
+  const interception = flank && flankBattle(a, b, a.stance, pos)
+  const result = interception || battle(a, b, a.stance, pos)
   const { winner } = result
-  const report = (result.tactic ? terrainNames[terrainAt(pos)] + ' · ' : '') + result.report
+  if (interception) {
+    w.totals.flanks++
+    if (winner === a.id) w.totals.flankWins++
+  }
+  const report =
+    (interception ? '一名卫士包抄封路，余部接敌。' : '') +
+    (result.tactic ? terrainNames[terrainAt(pos)] + ' · ' : '') +
+    result.report
   if (result.tactic && a.id === 'us') w.totals[result.tactic === 'line' ? 'lines' : 'screens']++
   if (!winner) {
     a.cooldown = 2
@@ -465,6 +485,10 @@ function encounter(w, a, b) {
     return
   }
   w.totals.fights++
+  if (a.kind === 'merchant') {
+    w.totals.merchantFights++
+    if (winner === b.id) w.totals.merchantLosses++
+  }
   if (a.id === 'us') {
     w.totals.injuries += stats(a).wounded - before
     if (winner === b.id) w.totals.losses++
@@ -522,6 +546,12 @@ export function tick(w) {
   w.tick++
   // Keep old local saves usable as new counters are added.
   for (const key of [
+    'merchantFights',
+    'merchantLosses',
+    'withdrawals',
+    'driven',
+    'flanks',
+    'flankWins',
     'kits',
     'kitSpent',
     'lines',
@@ -618,6 +648,7 @@ export function tick(w) {
       loaded(a) || a.intent || a.cooldown || a.recovering || waiting.has(a.id) ? null : ambushPoint(w, a)
   }
   const starts = new Map(w.actors.map((a) => [a.id, a.pos]))
+  const view = observe(w)
   for (let i = 0; i < n; i++) {
     const a = w.actors.find((p) => p.priority === (i + w.tick - 1) % n)
     if (!a) continue
@@ -659,6 +690,7 @@ export function tick(w) {
   }
 
   const player = byId(w, 'us')
+  const pinned = resolveWithdrawals(w, view, goals, waiting, note)
   awardShifts(w, goals, waiting, note)
   const shifts = w.actors.filter((a) => a.shift)
   const present = new Set(shifts.filter((a) => staffed(a) && !waiting.has(a.id)))
@@ -697,7 +729,7 @@ export function tick(w) {
       }
     }
     if (e) e.eligible = false
-    const result = encounter(w, ally, enemy)
+    const result = encounter(w, ally, enemy, ally === player && enemy === pinned)
     if (ally.shift && (result?.winner === enemy.id || ally.breakaway)) failed.add(ally)
   }
   for (const a of shifts) serveShift(w, a, present.has(a), failed.has(a), note)

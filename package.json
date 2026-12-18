@@ -13,6 +13,7 @@
     "depot": "node depot-study.js",
     "rivals": "node rival-study.js",
     "tactics": "node tactics-study.js",
+    "pursuit": "node pursuit-study.js",
     "simulate": "node simulate.js"
   }
 }

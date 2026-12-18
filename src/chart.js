@@ -74,6 +74,15 @@ export function render(w, focus, actorId, view) {
     const { x, y } = points[id]
     chart += `<circle pointer-events="none" cx="${x}" cy="${y}" r="14" fill="#b9311429" stroke="#b4341c" stroke-width="3"/>`
   }
+  // Show the last completed retreat for one tick. No future route is revealed.
+  for (const a of w.actors) {
+    const move = a.retreat
+    if (!move || move.tick !== w.tick || move.from === move.to) continue
+    const from = points[move.from],
+      to = points[move.to]
+    const angle = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI
+    chart += `<path pointer-events="none" transform="translate(${(to.x + from.x) / 2} ${(to.y + from.y) / 2}) rotate(${angle})" d="M-16 -3H3V-9L17 0 3 9V3H-16Z" stroke="#fff2c7" stroke-width="1.5" fill="#a43418"/>`
+  }
   for (const [id, { name, x, y }] of Object.entries(points)) {
     const large = ['gray', 'fort', 'iron'].includes(id)
     const selected = id === focus
@@ -106,7 +115,16 @@ export function render(w, focus, actorId, view) {
     group.forEach((a, i) => {
       const dy = towns[id] ? -39 : -21
       const loot = a.kind === 'raider' && Object.values(a.cargo).reduce((n, x) => n + x, 0)
-      const badge = a.shift ? a.shift.served + '/4' : loot ? '货' + loot : ''
+      const moved = a.retreat?.tick === w.tick
+      const badge = a.shift
+        ? a.shift.served + '/4'
+        : loot
+          ? '货' + loot
+          : moved
+            ? a.retreat.from === a.pos
+              ? '留城'
+              : '撤伏'
+            : ''
       const dx = (id === 'iron-pine-1' ? -32 : 0) + (i - (group.length - 1) / 2) * 32
       chart += `<g role="button" tabindex="0" transform="translate(${x + dx} ${y + dy})" data-act="entity" data-id="${a.id}" aria-label="${a.name}"><title>${a.name} · ${name}</title>
       <path class="rim" d="M-14 -15H14V7L0 17 -14 7Z" fill="${colors[a.kind]}" stroke="#fff2c7" stroke-width="2"/>

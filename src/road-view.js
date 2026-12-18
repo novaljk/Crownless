@@ -70,7 +70,7 @@ function roadPanel(a, view, btn) {
         .join('')}</div>
       ${btn((a.lossOnly && policy !== 'fast' ? '☑' : '☐') + ' 只避受伤风险', 'lossOnly', '', a.lossOnly && policy !== 'fast' ? 'active' : '', policy === 'fast')}</div>
       <p>${terrain.length ? terrain.join('、') + ' · ' : ''}${info}</p>
-      ${enemies.map((b) => `<div class="warning"><span>${b.name}若接战</span><span>${forecast(a, b, forecastPoint(a, b, path))}</span></div>`).join('')}
+      ${enemies.map((b) => `<div class="warning"><span>${b.name} · 全队接战</span><span>${forecast(a, b, forecastPoint(a, b, path))}</span></div>`).join('')}
       ${a.lossOnly && policy !== 'fast' ? '<p>预计能无伤取胜或成功避战的敌队不触发绕路和等待。</p>' : ''}`
 }
 export { forecast, travelView, roadPanel, stances }

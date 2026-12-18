@@ -10,6 +10,7 @@ import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
 import { forecast, travelView, roadPanel, stances } from './road-view.js'
 import { tacticPanel, ground } from './kit-view.js'
+import { lastRetreat, flankPanel, flankForecast } from './pursuit-view.js'
 import { supplyCheck } from './freight.js'
 import { depotPanel } from './depot-view.js'
 
@@ -217,17 +218,21 @@ function forces(a) {
     return `<p>在${towns[shop.to].name}经营${goods[shop.good]}仓，已取回 ${shop.collected} G。</p>${btn('查看同行货仓', 'warehouse', shop.to, 'wide')}`
   if (!['raider', 'guard'].includes(a.kind)) return ''
   const reserve = a.reserves?.length ?? 0
-  const status = a.shift
-    ? `${points[a.shift.pos].name}，班费 ${a.shift.pay} G，已守 ${a.shift.served}/4 刻。`
-    : a.bid
-      ? `上刻选择${points[a.bid.pos].name}。${a.bid.reason}`
-      : a.recovering
-        ? '回城理货，召齐人手并备足五日薪饷再出发。'
-        : a.intent
-          ? `上刻盯上${w.actors.find((b) => b.id === a.intent.id)?.name}。${a.intent.reason}`
-          : a.ambush
-            ? `上刻选择在${points[a.ambush].name}设伏。`
-            : ''
+  const retreat = lastRetreat(w, a)
+  const limit = (a.withdrawUntil ?? 0) - w.tick
+  const status =
+    (retreat ||
+      (a.shift
+        ? `${points[a.shift.pos].name}，班费 ${a.shift.pay} G，已守 ${a.shift.served}/4 刻。`
+        : a.bid
+          ? `上刻选择${points[a.bid.pos].name}。${a.bid.reason}`
+          : a.recovering
+            ? '回城理货，召齐人手并备足五日薪饷再出发。'
+            : a.intent
+              ? `上刻盯上${w.actors.find((b) => b.id === a.intent.id)?.name}。${a.intent.reason}`
+              : a.ambush
+                ? `上刻选择在${points[a.ambush].name}设伏。`
+                : '')) + (limit > 0 ? ` 还需 ${limit} 刻才能再次撤伏。` : '')
   return `<p>在册 ${a.units.length} · 后备 ${reserve} · 现钱 ${a.cash} G<br>${status}${a.kind === 'guard' ? `<br>已领驻守费 ${w.totals.guardPay ?? 0} G · 没收押金 ${w.totals.guardForfeits ?? 0} G` : ''}</p>`
 }
 function packingPanel(a) {
@@ -260,7 +265,7 @@ function activePlan(a) {
       a.mode === 'patrol'
         ? w.actors
             .filter((b) => b.kind === 'raider' && !b.recovering)
-            .map((b) => `<p>${b.name} · ${forecast(a, b, b.pos)}</p>`)
+            .map((b) => `<p>${b.name} · 全队接战 · ${forecast(a, b, b.pos)}</p>`)
             .join('')
         : ''
     }
@@ -306,6 +311,7 @@ function plan(a) {
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
       .join('')}</div><p>${stance[a.stance]}</p>
     ${tacticPanel(w, a, btn)}
+    ${a.mode === 'patrol' || a.mode === 'hunt' ? flankPanel(w, a, btn) : ''}
     ${
       activity ||
       `<div class="card"><h3>${load(a) ? '寻找买家' : '当前可做的生意'}</h3>
@@ -429,7 +435,7 @@ function actors(a) {
             .join('、')}。分货最后一刻可接战，城内安全。手动追缴的货物归本团。</p>`
         : ''
     }
-    ${b.kind === 'raider' ? `<p>若在敌队现址附近接战 · ${forecast(a, b, b.pos)}</p>` : ''}
+    ${b.kind === 'raider' ? `<p>全队接战 · ${forecast(a, b, b.pos)}</p><p>${flankForecast(w, a, b)}</p>` : ''}
     ${b.id === 'us' ? btn('指挥本团', 'tab', 'plan') : btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
   )
 }
@@ -714,6 +720,7 @@ function start() {
         if (command(w, { type: act, to: id })) runTick()
         break
       case 'tactic':
+      case 'flank':
       case 'routing':
       case 'stance':
         command(w, { type: act, value: id })
