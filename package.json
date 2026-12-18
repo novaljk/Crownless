@@ -14,6 +14,7 @@
     "rivals": "node rival-study.js",
     "tactics": "node tactics-study.js",
     "pursuit": "node pursuit-study.js",
+    "care": "node care-study.js",
     "simulate": "node simulate.js"
   }
 }

@@ -95,6 +95,28 @@ test('同经验抽后入队卫士，强攻双方各伤一人，战利金只转�
   assert.equal(Object.hasOwn(a, 'kit'), false)
 })
 
+test('分兵后仍要照护原队伤员，脚夫到位才可应变强攻，双方新伤记在原队', () => {
+  const [a, b] = pair()
+  recruit(a, 'guard')
+  recruit(a, 'porter')
+  a.units[4].wounded = 1
+  b.units[0].xp = 3
+  assert.equal(previewBattle(flankForce(a), b, 'attack', pass).strength, 8)
+  assert.equal(previewBattle(flankForce(a), b, 'adaptive', pass).stance, 'guard')
+  assert.equal(flankBattle(structuredClone(a), structuredClone(b), 'adaptive', pass, 6).winner, b.id)
+  recruit(a, 'porter')
+  b.units[0].xp = 10
+  const plan = previewBattle(flankForce(a), b, 'adaptive', pass)
+  assert.equal(plan.stance, 'attack')
+  assert.equal(plan.strength, 10)
+  assert.equal(flankBattle(a, b, 'adaptive', pass, 6).winner, a.id)
+  assert.equal(a.units[1].hurtDay, 6)
+  assert.equal(b.units[0].hurtDay, 6)
+  assert.deepEqual(a.units.map((u) => u.xp), [1, 1, 1, 0, 0, 1])
+  assert.equal(a.units[4].hurtDay, undefined)
+  assert.equal(a.rearWounded, undefined)
+})
+
 test('双卫分兵后前线仍可列阵，预览不消耗，结算仅扣一次', () => {
   const [a, b] = pair()
   recruit(a, 'guard')

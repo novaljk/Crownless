@@ -1,4 +1,5 @@
 import { raidTarget } from './raids.js'
+import { carePolicies, careCaps, carePlan, treatmentQuote, treat } from './care.js'
 import { flankBattle } from './flank.js'
 import { flankPolicies, observe, resolveWithdrawals } from './pursuit.js'
 import { tactics, caps, kitQuote, prepareKit } from './kit.js'
@@ -64,6 +65,11 @@ export function createWorld() {
     bounties: {},
     worked: {},
     totals: {
+      woundedFights: 0,
+      woundedLosses: 0,
+      treatments: 0,
+      herbSpent: 0,
+      careTicks: 0,
       merchantFights: 0,
       merchantLosses: 0,
       withdrawals: 0,
@@ -119,6 +125,19 @@ export function command(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'care' && typeof cmd.value === 'string' && Object.hasOwn(carePolicies, cmd.value)) {
+    if (a.care === cmd.value) return true
+    a.care = cmd.value
+    if (a.tending) {
+      a.tending = false
+      a.goal = null
+    }
+    return true
+  }
+  if (type === 'careMax' && careCaps.includes(cmd.value)) {
+    a.careMax = cmd.value
+    return true
+  }
   if (type === 'flank' && typeof cmd.value === 'string' && Object.hasOwn(flankPolicies, cmd.value)) {
     a.flank = cmd.value
     return true
@@ -196,8 +215,8 @@ export function command(w, cmd) {
     return true
   }
   if (type === 'supply' && (!Object.hasOwn(towns, to) || !Object.hasOwn(goods, good))) return false
-  if (type === 'equip') {
-    const { price, reason } = kitQuote(w, a)
+  if (type === 'equip' || type === 'treat') {
+    const { price, reason } = type === 'equip' ? kitQuote(w, a) : treatmentQuote(w, a)
     if (reason || (to && to !== a.pos)) return false
     a.pending = { type, price }
     a.mode = 'rest'
@@ -235,6 +254,7 @@ export function command(w, cmd) {
     cancelShift(w, a, note)
   a.bid = null
   a.haul = a.salvage = null
+  a.tending = false
   if (type !== 'trade') a.packing = 0
   a.leg = null
   a.errand = null
@@ -315,6 +335,11 @@ function plan(w, a) {
   a.bid = null
   a.haul = null
   if (a.shift) return a.shift.pos
+  if (a.pending?.type === 'treat') {
+    treat(w, a, note, false, a.pending.price)
+    delete a.pending
+    return null
+  }
   if (a.pending?.type === 'equip') {
     prepareKit(w, a, note, false, a.pending.price)
     delete a.pending
@@ -396,6 +421,13 @@ function plan(w, a) {
     if (a.recovering) return work(w, a)
   }
   if (a.kind === 'merchant' && a.mode === 'trade' && invest(w, a, note)) return null
+  if (a.care && a.care !== 'continue') {
+    const care = carePlan(w, a, note)
+    if (care) {
+      a.leg = null
+      return care.goal
+    }
+  }
   if (a.kitMax && !a.kit && prepareKit(w, a, note)) return null
   considerSupply(w, a, note)
   if (a.mode === 'trade' || a.mode === 'supply' || a.errand) return marketTurn(w, a, note, work)
@@ -465,8 +497,9 @@ function encounter(w, a, b, flank = false) {
   if (!stats(a).ready || !stats(b).ready) return
   const before = stats(a).wounded
   const pos = fieldPoint(a.pos, b.pos)
-  const interception = flank && flankBattle(a, b, a.stance, pos)
-  const result = interception || battle(a, b, a.stance, pos)
+  const day = Math.ceil(w.tick / 4)
+  const interception = flank && flankBattle(a, b, a.stance, pos, day)
+  const result = interception || battle(a, b, a.stance, pos, day)
   const { winner } = result
   if (interception) {
     w.totals.flanks++
@@ -490,6 +523,10 @@ function encounter(w, a, b, flank = false) {
     if (winner === b.id) w.totals.merchantLosses++
   }
   if (a.id === 'us') {
+    if (before) {
+      w.totals.woundedFights++
+      if (winner === b.id) w.totals.woundedLosses++
+    }
     w.totals.injuries += stats(a).wounded - before
     if (winner === b.id) w.totals.losses++
   }
@@ -546,6 +583,11 @@ export function tick(w) {
   w.tick++
   // Keep old local saves usable as new counters are added.
   for (const key of [
+    'woundedFights',
+    'woundedLosses',
+    'treatments',
+    'herbSpent',
+    'careTicks',
     'merchantFights',
     'merchantLosses',
     'withdrawals',
@@ -598,6 +640,7 @@ export function tick(w) {
   const waiting = new Set()
   const onErrand = new Set(w.actors.filter((a) => a.errand).map((a) => a.id))
   for (const a of w.actors) {
+    if (a.tending) a.tending = false
     if (a.sorting > 0) {
       a.sorting--
       a.busy = true
@@ -669,6 +712,7 @@ export function tick(w) {
   for (const a of w.actors) {
     if (
       a.mode !== 'escort' ||
+      a.tending ||
       a.haul ||
       a.unloadedAt === w.tick ||
       a.recalledAt === w.tick ||
@@ -755,7 +799,7 @@ export function tick(w) {
     for (const m of Object.values(w.markets)) w.totals.missed += sum(m.last.shortage)
     w.worked = {}
     for (const a of w.actors) {
-      const paid = upkeep(a, !a.busy)
+      const paid = upkeep(a, !a.busy, w.tick / 4)
       a.shortfall = a.units.length - paid
       const withdrawn = payrollResponse(a, paid)
       if (withdrawn) note(w, a.name + '连续两夜欠饷，' + withdrawn.name + '转入后备。', a)
@@ -773,6 +817,11 @@ export function tick(w) {
       a.busy = false
     }
     closeAccounts(w, player)
+  }
+  if (player?.tending && !stats(player).wounded) {
+    player.tending = false
+    player.goal = null
+    note(w, '伤员全部归队，下刻恢复原令。', player)
   }
   return w
 }

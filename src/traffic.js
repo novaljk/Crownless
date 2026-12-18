@@ -5,6 +5,7 @@ import { stats } from './company.js'
 export function onDuty(a) {
   return (
     !a.recovering &&
+    !a.tending &&
     !a.errand &&
     !a.haul &&
     !a.stall &&

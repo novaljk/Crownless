@@ -16,7 +16,8 @@ function flankPlan(a, b) {
 function observe(w) {
   if (w.withdrawal === false) return null
   const actors = w.actors
-    .filter((a) => a.kind === 'player' || a.kind === 'guard')
+    // A company resting inside the walls has no presence on the road.
+    .filter((a) => (a.kind === 'player' || a.kind === 'guard') && !(a.mode === 'rest' && towns[a.pos]))
     .map((a) => ({ ...a, units: [...a.units] }))
   return { tick: w.tick, actors }
 }
@@ -37,6 +38,7 @@ function resolveWithdrawals(w, view, goals, waiting, note) {
       goals[p.id] === r.pos &&
       !p.errand &&
       !p.recovering &&
+      !p.tending &&
       !p.haul &&
       (p.mode === 'patrol' || (p.mode === 'hunt' && p.job.id === r.id))
     if (chasing && flankPlan(p, r)?.commit) {

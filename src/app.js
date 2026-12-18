@@ -5,7 +5,8 @@ import { trafficAt, onDuty } from './traffic.js'
 import { createWorld, tick, command, proposal, requests, modes } from './world.js'
 import { towns, points, route } from './map.js'
 import { render } from './chart.js'
-import { fightingLine, stats, roles, maxUnits } from './company.js'
+import { fightingLine, stats, roles, maxUnits, attackBonus } from './company.js'
+import { carePanel } from './care-view.js'
 import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
 import { forecast, travelView, roadPanel, stances } from './road-view.js'
@@ -49,6 +50,8 @@ function time(t) {
   return `第 ${Math.floor(t / 4) + 1} 日 · ${['晨', '午', '暮', '夜'][t % 4]}`
 }
 function state(a) {
+  if (a.tending)
+    return a.goal && a.goal !== a.pos ? '返镇休养 · 前往' + points[a.goal].name : '休养中 · 保留原令'
   if (a.breakaway) return '避战脱离 · 余一刻'
   if (!stats(a).ready) return '全队养伤 · 原令保留'
   if (a.stall) return '整货 · 余 ' + a.stall + ' 刻'
@@ -59,7 +62,7 @@ function state(a) {
     return { deliver: '保供途中', export: '查看余货', return: '运出余货', resell: '余货改卖' }[
       a.errand.phase
     ]
-  if (a.pending) return '准备交易或招募'
+  if (a.pending) return a.pending.type === 'treat' ? '等候治疗' : '准备交易或招募'
   if (a.recovering) return '补充军饷'
   if (a.mode === 'watch') return '驻守路点'
   if (a.kind === 'guard' && a.shift) return '履行守路委托'
@@ -250,6 +253,8 @@ function packingPanel(a) {
   <p>本团已用 ${w.totals.packed ?? 0} 刻加固 · 被劫 ${w.totals.playerStolen ?? 0} 件 · 夺回 ${w.totals.playerRecovered ?? 0} 件</p>`
 }
 function activePlan(a) {
+  if (a.tending)
+    return `<div class="card"><h3>痊愈后继续${modes[a.mode]}</h3><p>本刻未出勤，仍需照常发薪。选择「照常行动」可提前结束休养。</p></div>`
   if (a.haul)
     return `<div class="card"><h3>缴获的${goods[a.haul.good]} × ${a.haul.count}</h3><p>前往${towns[a.haul.to].name}出售，清货后恢复${modes[a.mode]}。改派可自行留货。</p></div>`
   if (a.mode === 'contract' && !a.errand) return seekPanel(a)
@@ -299,7 +304,7 @@ function plan(a) {
   const deal = proposal(w, a, a.mode === 'supply' ? a.job : null)
   const stance = {
     guard: '同等战力可守胜，败方一人受伤。',
-    attack: '战力加 2，取胜也有一人受伤。',
+    attack: `战力加 ${attackBonus(a)}，取胜也有一人受伤。`,
     avoid: '斥候更多或战力高出 3 可脱离，耗一刻。否则减 1 迎战。',
     adaptive: '能守则守，否则优先脱离，必要时强攻取胜。脱离会让商队自行接敌。',
   }
@@ -310,6 +315,7 @@ function plan(a) {
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
       .join('')}</div><p>${stance[a.stance]}</p>
+    ${carePanel(w, a, btn)}
     ${tacticPanel(w, a, btn)}
     ${a.mode === 'patrol' || a.mode === 'hunt' ? flankPanel(w, a, btn) : ''}
     ${
@@ -376,6 +382,7 @@ function team(a) {
   const full = a.units.length + reserves.length >= maxUnits
   return `<div class="sub"><h1>无冠战团</h1><strong>士气 ${s.morale} / 3</strong></div>
   <p>在册 ${s.wage} · 后备 ${reserves.length} · 余钱可付 ${Math.floor(a.cash / s.wage)} 日薪饷。${a.shortfall ? `昨夜少付 ${a.shortfall} G。` : ''}士气归零时，前三席之外欠薪者停战。</p>
+  ${carePanel(w, a, btn, true)}
   ${tacticPanel(w, a, btn, true)}
   ${
     past
@@ -713,12 +720,15 @@ function start() {
       case 'secure':
         command(w, { type: act, value: id === 'risk' ? 'risk' : id === 'always' })
         break
+      case 'careMax':
       case 'kitMax':
         command(w, { type: act, value: Number(id) })
         break
+      case 'treat':
       case 'equip':
         if (command(w, { type: act, to: id })) runTick()
         break
+      case 'care':
       case 'tactic':
       case 'flank':
       case 'routing':

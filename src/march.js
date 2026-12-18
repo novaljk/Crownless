@@ -85,6 +85,7 @@ function travelStep(w, a, to, note) {
 }
 
 function hasRouteChoice(a) {
+  if (a.tending) return false
   return !!(a.errand || a.mode === 'move' || a.mode === 'supply' || a.mode === 'trade')
 }
 export { policies, waitLimit, lookout, planLeg, travelStep, hasRouteChoice }

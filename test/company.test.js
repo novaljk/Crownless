@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  attackBonus,
   battle,
   createCompany,
   maxUnits,
@@ -96,6 +97,49 @@ test('只有现钱能转移，养伤照付薪，休整一天或行军两天恢�
   assert.equal(stats(a).ready, 3)
 })
 
+test('新伤当晚照付薪但双方都不恢复，旧伤正常恢复，次日可休养或出勤', () => {
+  const [a, b] = pair()
+  recruit(a, 'scout')
+  a.units[3].wounded = 1
+  assert.equal(battle(a, b, 'attack', null, 7).winner, a.id)
+  const saved = JSON.parse(JSON.stringify(a))
+  assert.equal(upkeep(saved, true, 7), 4)
+  assert.equal(upkeep(b, false, 7), 3)
+  assert.equal(saved.units[3].wounded, 0)
+  for (const u of [saved.units[1], b.units[0]]) {
+    assert.equal(u.hurtDay, 7)
+    assert.equal(u.wounded, 2)
+  }
+  upkeep(saved, true, 8)
+  upkeep(b, false, 8)
+  assert.equal(saved.units[1].wounded, 0)
+  assert.equal(saved.units[1].hurtDay, undefined)
+  assert.equal(b.units[0].wounded, 1)
+  upkeep(b, false, 9)
+  assert.equal(b.units[0].wounded, 0)
+})
+
+test('每名可战脚夫照顾一人，负伤或欠薪停战的脚夫不能照护', () => {
+  const [a, b] = pair()
+  assert.equal(attackBonus(a), 2)
+  a.units[2].wounded = 1
+  assert.equal(attackBonus(a), 1)
+  recruit(a, 'porter')
+  assert.equal(attackBonus(a), 2)
+  a.units[0].wounded = 2
+  assert.equal(attackBonus(a), 1)
+  recruit(a, 'porter')
+  assert.equal(attackBonus(a), 2)
+  a.morale = 0
+  a.lastPaid = 4
+  assert.equal(attackBonus(a), 1)
+  a.lastPaid = 5
+  assert.equal(attackBonus(a), 2)
+  a.units[4].wounded = 2
+  assert.equal(attackBonus(a), 1)
+  assert.equal(previewBattle(a, b).strength, stats(a).power)
+})
+
 test('欠薪降低士气，零现金仍可恢复行动，足额发薪逐步回升', () => {
   const [a] = pair()
   a.cash = 1
@@ -170,6 +214,9 @@ test('应变优先守平，再绕行，再强攻守平，无胜算时保守减�
   a.units.at(-1).wounded = 1
   a.morale = 2
   b.cash = 4
+  assert.equal(previewBattle(a, b, 'attack').strength, 7)
+  assert.equal(previewBattle(a, b, 'adaptive').stance, 'guard')
+  a.morale = 3
   assert.deepEqual(previewBattle(a, b, 'adaptive'), {
     outcome: 'win',
     stance: 'attack',

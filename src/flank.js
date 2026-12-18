@@ -10,13 +10,15 @@ export function flankForce(a) {
     if (unit.role === 'guard' && (!flank || unit.xp <= flank.xp)) flank = unit
   }
   if (!flank) return null
-  return { ...a, units: line.filter((unit) => unit !== flank) }
+  // The wounded stay behind but still need care during an assault.
+  const rearWounded = a.units.filter((unit) => unit.wounded > 0).length
+  return { ...a, rearWounded, units: line.filter((unit) => unit !== flank) }
 }
 
-export function flankBattle(a, b, stance = 'guard', pos = null) {
+export function flankBattle(a, b, stance = 'guard', pos = null, day) {
   const front = flankForce(a)
   if (!front) return null
-  const result = battle(front, b, stance, pos)
+  const result = battle(front, b, stance, pos, day)
   // Wounds and experience are already on the original unit objects.
   a.cash = front.cash
   if (result.tactic) a.kit = front.kit

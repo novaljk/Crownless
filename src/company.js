@@ -77,9 +77,15 @@ export function recruit(actor, role) {
   return true
 }
 
+// Shared by nightly settlement, treatment decisions and the displayed recovery date.
+export function afterNight(u, resting, day) {
+  if (day != null && u.hurtDay === day) return u.wounded
+  return Math.max(0, u.wounded - (resting ? 2 : 1))
+}
+
 // Once per world day. A missed payroll affects morale, not a second debt
 // that would trap a defeated company without any way to recover.
-export function upkeep(actor, resting) {
+export function upkeep(actor, resting, day) {
   const due = actor.units.length
   const paid = Math.min(due, Math.max(0, actor.cash))
   actor.cash -= paid
@@ -87,20 +93,31 @@ export function upkeep(actor, resting) {
   const change = paid < due ? -1 : resting ? 2 : 1
   actor.morale = Math.max(0, Math.min(maxMorale, actor.morale + change))
   for (const u of actor.units) {
-    u.wounded = Math.max(0, u.wounded - (resting ? 2 : 1))
+    if (!u.wounded) continue
+    u.wounded = afterNight(u, resting, day)
+    if (!u.wounded) delete u.hurtDay
   }
   return paid
 }
 
-function woundFront(actor, days) {
+function woundFront(actor, days, day) {
   const line = fightingLine(actor)
   const target = line.find((u) => u.role === 'guard') ?? line[0]
   target.wounded = days
+  if (day != null) target.hurtDay = day
+  else delete target.hurtDay
   return target.name
 }
 
 function enemies(a, b) {
   return a.id !== b.id && a.kind !== b.kind && b.kind === 'raider'
+}
+
+export function attackBonus(a) {
+  const patients = (a.rearWounded ?? 0) + a.units.filter((u) => u.wounded > 0).length
+  if (!patients) return 2
+  const porters = fightingLine(a).filter((u) => u.role === 'porter').length
+  return patients > porters ? 1 : 2
 }
 
 function basicPlan(a, b, stance, left, right) {
@@ -111,7 +128,7 @@ function basicPlan(a, b, stance, left, right) {
   }
 
   const canEscape = left.scouts > right.scouts || strength >= enemy + 3
-  const attackPower = strength + 2
+  const attackPower = strength + attackBonus(a)
   if (stance === 'adaptive') {
     stance = 'guard'
     if (strength < enemy) {
@@ -179,7 +196,7 @@ export function previewBattle(a, b, stance = 'guard', pos = null) {
 }
 
 // The world owns movement, cooldowns, reclaimed goods and bounties.
-export function battle(a, b, stance = 'guard', pos = null) {
+export function battle(a, b, stance = 'guard', pos = null, day) {
   const plan = previewBattle(a, b, stance, pos)
   if (plan.outcome === 'unavailable') {
     return { winner: null, report: enemies(a, b) ? '一方无人能战，未交锋。' : '没有可交战的敌队。' }
@@ -206,7 +223,7 @@ export function battle(a, b, stance = 'guard', pos = null) {
   for (const side of [a, b]) {
     for (const u of fightingLine(side)) u.xp++
   }
-  const hurt = woundFront(loser, won ? 2 : plan.injury)
+  const hurt = woundFront(loser, won ? 2 : plan.injury, day)
   if (plan.tactic === 'line') {
     return {
       winner: winner.id,
@@ -214,7 +231,7 @@ export function battle(a, b, stance = 'guard', pos = null) {
       report: `${a.name}列阵（${plan.strength} 对 ${plan.enemy}），击退${b.name}，敌方${hurt}负伤。未追缴，器械余 ${a.kit} 次。`,
     }
   }
-  const attackerHurt = won && plan.injury ? woundFront(a, plan.injury) : null
+  const attackerHurt = won && plan.injury ? woundFront(a, plan.injury, day) : null
   const extra = attackerHurt ? `，强攻方${attackerHurt}也负伤` : ''
   const action = plan.stance === 'attack' ? '强攻' : plan.stance === 'avoid' ? '绕行被截' : '防守'
   return {
