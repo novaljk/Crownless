@@ -1,3 +1,7 @@
+import { setSkill } from './combat-skill.js'
+import { beginFight, endFight } from './combat-log.js'
+import { syncAutomation, finishAutomation } from './automation.js'
+import { upgradeMastery } from './mastery.js'
 import { raidTarget } from './raids.js'
 import { reportDefeat, settleBounty, advanceBounties, rewardFor } from './bounty.js'
 import { bestBounty } from './quarry.js'
@@ -17,7 +21,7 @@ import { awardShifts, serveShift, staffed, cancelShift, rankPosts } from './cont
 import { guardPost } from './guard.js'
 import { payrollResponse, muster, readyToReturn } from './muster.js'
 import { ambushPoint, recordTraffic, onDuty } from './traffic.js'
-import { towns, points, advance } from './map.js'
+import { towns, points, advance, isWild } from './map.js'
 import { createMarkets, goods, quote, trade, produce } from './market.js'
 import { createCompany, stats, recruit, roles, battle, upkeep } from './company.js'
 
@@ -143,9 +147,16 @@ function note(w, text, actor) {
 
 // Orders are replaceable until the next tick. No resource changes on preview.
 export function command(w, cmd) {
+  const ok = applyCommand(w, cmd)
+  if (ok) syncAutomation(w, byId(w, 'us'))
+  return ok
+}
+function applyCommand(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'skill') return setSkill(a, cmd.value)
+  if (type === 'mastery') return upgradeMastery(w, a, id, note)
   if ((type === 'bountyFirst' || type === 'reliefFirst') && typeof cmd.value === 'boolean') {
     a[type] = cmd.value
     if (cmd.value) a[type === 'bountyFirst' ? 'reliefFirst' : 'bountyFirst'] = false
@@ -223,8 +234,12 @@ export function command(w, cmd) {
     a.stance = cmd.value
     return true
   }
-  if (type === 'watch' && (!Object.hasOwn(points, to) || towns[to])) return false
-  if (type === 'move' && !Object.hasOwn(points, to)) return false
+  if (
+    type === 'watch' &&
+    (typeof to !== 'string' || isWild(to) || !Object.hasOwn(points, to) || towns[to])
+  )
+    return false
+  if (type === 'move' && (typeof to !== 'string' || !Object.hasOwn(points, to))) return false
   if (type === 'hunt' && (!byId(w, id) || id === a.id)) return false
   if (type === 'escort' && byId(w, id)?.kind !== 'merchant') return false
   if (type === 'dismiss') {
@@ -311,6 +326,8 @@ function work(w, a) {
   const m = w.markets[a.pos]
   if (!w.worked[a.pos] && m.cash >= 5) {
     w.worked[a.pos] = true
+    if (a.id === 'us' && a.lastShift !== Math.ceil(w.tick / 4))
+      w.totals.workDays = (w.totals.workDays ?? 0) + 1
     a.lastShift = Math.ceil(w.tick / 4)
     a.cash += 5
     m.cash -= 5
@@ -535,13 +552,14 @@ function plan(w, a, relief) {
   return circuit[a.waypoint]
 }
 
-function encounter(w, a, b, flank = false) {
+function encounter(w, a, b, flank = false, contact = '遭遇') {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
   if (!stats(a).ready || !stats(b).ready) return
   const before = stats(a).wounded
   const startCash = a.cash
   const pos = fieldPoint(a.pos, b.pos)
   const day = Math.ceil(w.tick / 4)
+  const trace = a.id === 'us' ? beginFight(w, a, b, pos, flank, contact) : null
   const interception = flank && flankBattle(a, b, a.stance, pos, day)
   const result = interception || battle(a, b, a.stance, pos, day)
   const { winner } = result
@@ -558,6 +576,7 @@ function encounter(w, a, b, flank = false) {
     a.cooldown = 2
     a.breakaway = 1
     if (a.id === 'us') w.totals.escapes++
+    endFight(w, trace, a, b, report + ' 下刻用于脱离追兵。')
     note(w, report + ' 下刻用于脱离追兵。', a)
     return
   }
@@ -599,6 +618,7 @@ function encounter(w, a, b, flank = false) {
       recordRoadOutcome(w, pos, a, b, 'loss', w.totals.merchantStolen - beforeTheft)
     }
   }
+  endFight(w, trace, a, b, report + extra)
   note(w, report + extra, a)
   return result
 }
@@ -622,6 +642,7 @@ export function tick(w) {
   const relief =
     player?.mode === 'patrol' && player.reliefFirst ? rankRelief(w, player).find((r) => !r.reason) : null
   if (!w.accounts && w.tick % 4 === 0) closeAccounts(w, byId(w, 'us'))
+  syncAutomation(w, player)
   w.tick++
   // Keep old local saves usable as new counters are added.
   for (const key of [
@@ -741,7 +762,7 @@ export function tick(w) {
     if (a.mode === 'hunt' && !waiting.has(a.id)) {
       const target = byId(w, a.job.id)
       if (a.pos === target.pos) {
-        if (target.kind === 'raider') encounter(w, a, target)
+        if (target.kind === 'raider') encounter(w, a, target, false, '追击')
         if (target.sorting) waiting.add(target.id)
         finishHunt(w, a, target)
         waiting.add(a.id)
@@ -824,7 +845,7 @@ export function tick(w) {
     for (const [m, enemy] of enemyPairs) {
       const e = escorts.get(m.id)
       if (!e?.eligible || enemy.cooldown || enemy.recovering) continue
-      const result = encounter(w, e.a, enemy)
+      const result = encounter(w, e.a, enemy, false, '护送' + e.m.name)
       recordDefense(defense, e.a, enemy, result)
       if (result?.winner === e.a.id) w.totals.blocks++
       else {
@@ -837,11 +858,25 @@ export function tick(w) {
   for (const [ally, enemy] of enemyPairs) {
     if (paired.has(ally.id) || enemy.cooldown) continue
     if (enemy.recovering && !onDuty(ally) && pursuits.get(ally.id) !== enemy.id) continue
-    const result = encounter(w, ally, enemy, ally === player && enemy === pinned)
+    const result = encounter(
+      w,
+      ally,
+      enemy,
+      ally === player && enemy === pinned,
+      pursuits.get(ally.id) === enemy.id
+        ? '追击'
+        : ally.pos === enemy.pos
+          ? '遭遇'
+          : starts.get(ally.id) === enemy.pos && starts.get(enemy.id) === ally.pos
+            ? '迎面拦截'
+            : '野外交锋',
+    )
     recordDefense(defense, ally, enemy, result)
     if (ally.shift && (result?.winner === enemy.id || ally.breakaway)) failed.add(ally)
   }
   finishDefense(w, defense)
+  if (w.lastDefense?.tick === w.tick && w.battles?.[0]?.tick === w.tick)
+    w.battles[0].defense = w.lastDefense.text
   for (const a of shifts) serveShift(w, a, present.has(a), failed.has(a), note)
   for (const { a, m, start, eligible } of escorts.values()) {
     if (!eligible || m.pos === start || m.pos !== a.pos || !sum(m.cargo) || m.cash < m.units.length + 2)
@@ -891,5 +926,6 @@ export function tick(w) {
   }
   if (player?.quarry && w.bounties[player.quarry.id]?.issuedAt !== player.quarry.issuedAt)
     delete player.quarry
+  finishAutomation(w, player)
   return w
 }

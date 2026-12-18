@@ -23,7 +23,8 @@
           <button data-act="step">走一刻</button><button data-act="day">走一天</button>
           <select id="speed" aria-label="推进速度">
             <option value="150000">慢行 · 150 秒</option>
-            <option value="5000">常速 · 5 秒</option>
+            <option value="5000">缓行 · 5 秒</option>
+            <option value="2000">常速 · 2 秒</option>
             <option value="1000">快进 · 1 秒</option>
           </select>
         </div>
@@ -31,12 +32,27 @@
     </header>
     <main>
       <div id="status" class="status"></div>
+      <div id="growth"></div>
+      <div id="returning" role="status" hidden></div>
       <div class="layout">
         <section class="map">
-          <div id="chart"></div>
+          <div id="report" role="status"></div>
+          <div id="quick"></div>
+          <div class="atlas">
+            <div id="chart"></div>
+            <div id="fight" hidden></div>
+            <div class="lens">
+              <button data-act="zoom" data-id="1" aria-label="放大地图">＋</button>
+              <button data-act="zoom" data-id="-1" aria-label="缩小地图">−</button>
+              <button data-act="center">找我</button>
+            </div>
+          </div>
+          <div id="destination"></div>
+
+          <div id="automation"></div>
           <div class="key">
             <span>◆ 本团</span><span>◆ 商旅</span><span>◆ 巡卫</span><span>◆ 敌对</span
-            ><span>路点间一步一刻</span>
+            ><span>点空地可走野路</span>
           </div>
           <div id="road"></div>
         </section>
@@ -48,7 +64,7 @@
       <section class="bottom">
         <div>
           <div class="sub">
-            <h2>边境动向</h2>
+            <h2>行动记录</h2>
             <button data-act="filter" id="filter">只看本团</button>
           </div>
           <div id="journal"></div>

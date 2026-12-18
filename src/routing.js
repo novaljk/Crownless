@@ -1,4 +1,4 @@
-import { points, route, towns } from './map.js'
+import { points, route, towns, isWild } from './map.js'
 import { stats } from './company.js'
 import { fieldPoint } from './terrain.js'
 
@@ -13,7 +13,10 @@ const reach = new Map(
 )
 
 export function contactPoints(enemy) {
-  return reach.get(enemy.pos) ?? []
+  return (
+    reach.get(enemy.pos) ??
+    (isWild(enemy.pos) ? [enemy.pos, ...field.filter((id) => route(enemy.pos, id).length === 1)] : [])
+  )
 }
 
 // Pick the first plausible terrain along the displayed leg, not a prediction
@@ -27,10 +30,15 @@ export function forecastPoint(a, b, path = []) {
 
 export function scoutsSee(w, actor) {
   const { scouts, ready } = stats(actor)
-  if (!ready || actor.cooldown || actor.kind === 'raider' || !reach.has(actor.pos)) return []
+  if (!ready || actor.cooldown || actor.kind === 'raider' || !Object.hasOwn(points, actor.pos)) return []
   const sight = Math.min(3, 1 + scouts)
   return w.actors.filter((enemy) => {
-    if (enemy.kind !== 'raider' || enemy.cooldown || enemy.recovering || !reach.has(enemy.pos))
+    if (
+      enemy.kind !== 'raider' ||
+      enemy.cooldown ||
+      enemy.recovering ||
+      !Object.hasOwn(points, enemy.pos)
+    )
       return false
     const distance = route(actor.pos, enemy.pos).length
     return (distance > 0 || actor.pos === enemy.pos) && distance <= sight && stats(enemy).ready > 0

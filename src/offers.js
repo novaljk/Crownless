@@ -1,4 +1,4 @@
-import { towns, points, route } from './map.js'
+import { towns, distance, route } from './map.js'
 import { goods, quote } from './market.js'
 import { delayEstimate, lookout } from './march.js'
 import { available, ownerId } from './depot.js'
@@ -6,12 +6,7 @@ import { available, ownerId } from './depot.js'
 const locations = Object.keys(towns)
 const kinds = Object.keys(goods)
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0)
-export const distance = Object.fromEntries(
-  Object.keys(points).map((p) => [
-    p,
-    Object.fromEntries(Object.keys(points).map((q) => [q, route(p, q).length])),
-  ]),
-)
+export { distance }
 // A notice describes current demand. No seller can reserve the same funds twice.
 export function requests(w) {
   const out = []

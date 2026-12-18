@@ -1,3 +1,11 @@
+import { contactPoints } from './routing.js'
+import { openAbsence, recordAbsence, absenceView } from './absence.js'
+import { combatPanel, banner, head } from './combat-view.js'
+import { skillPanel } from './combat-skill.js'
+import { wildPoint, isWild } from './map.js'
+import { masteryBrief, masteryPanel } from './mastery-view.js'
+import { automationView } from './automation-view.js'
+import { landing, measure, after, direction } from './helm.js'
 import { contractOffer, bond, rankPosts } from './contracts.js'
 import { recentAccounts } from './accounts.js'
 import { autoRecallCost } from './roster.js'
@@ -26,6 +34,8 @@ const names = {
   plan: '指挥',
   market: '市场',
   team: '队伍',
+  mastery: '成长',
+  combat: '战阵',
   actors: '追踪',
   rule: '保供',
   warehouse: '货仓',
@@ -38,8 +48,11 @@ let w,
   selected = 'gray',
   focus = 'us',
   tab = 'plan',
-  personal = false,
+  personal = true,
   following = true
+let report = null,
+  zoom = 1,
+  single = false
 const aid = { global: true, good: 'all', gap: 1, expanded: false }
 let ruleTown = 'iron',
   ruleGood = 'grain',
@@ -316,19 +329,14 @@ function plan(a, risks) {
     adaptive: '能守则守，否则优先脱离，必要时强攻取胜。脱离后由在场守军或商队接敌。',
   }
   return `<div class="sub"><h1>${state(a)}</h1>${btn('定位本团', 'entity', 'us')}</div>
-    <p>点城镇看行情，点旗帜追踪或护送，点路上圆点查货流和驻守。${a.shift ? `现在改派会损失 ${bond} G 押金。` : ''}</p>
-    <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
-    ${btn(modes.contract, 'mode', 'contract', a.mode === 'contract' ? 'wide active' : 'wide', a.mode === 'contract')}
-    ${patrolBrief(w, a, btn, risks)}
-    <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
-      .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
-      .join('')}</div><p>${stance[a.stance]}</p>
-    ${carePanel(w, a, btn)}
-    ${tacticPanel(w, a, btn)}
-    ${a.mode === 'patrol' || a.mode === 'hunt' ? flankPanel(w, a, btn) : ''}
+    <p>点地图空地自由行军，点城镇看行情，点旗帜追踪或护送。${a.shift ? `现在改派会损失 ${bond} G 押金。` : ''}</p>
     ${
       activity ||
-      `<div class="card"><h3>${load(a) ? '寻找买家' : '当前可做的生意'}</h3>
+      (a.mode === 'trade'
+        ? '<div class="card"><h3>自动比价中</h3>' +
+          (shipment(a) || '<p>空载到镇会重选货源。先买货、赶路、卖出，再选下一单。</p>') +
+          '</div>'
+        : `<div class="card"><h3>${load(a) ? '寻找买家' : '按现价估算 · 到镇会重新比价'}</h3>
     ${
       deal
         ? `<h2>${points[deal.from].name} → ${towns[deal.to].name}</h2>
@@ -336,16 +344,43 @@ function plan(a, risks) {
     ${deal.depot ? `<p>预计卖给同行仓 ${deal.depotCount} 件，余下交给市场。</p>` : ''}
     ${btn('只跑这一趟', 'supply', deal.to + ':' + deal.good + (deal.depot ? ':private' : ''), 'wide gold')}`
         : '<p>暂时没有合算的去处。理货每天一班，市场付 5 G。</p>'
-    }</div>`
+    }</div>`)
     }
+
+    <h3>持续命令 · 点选后立即执行</h3>
+    <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(m === 'rest' ? '停止并休整' : modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
+    ${btn(modes.contract, 'mode', 'contract', a.mode === 'contract' ? 'wide active' : 'wide', a.mode === 'contract')}
+    ${patrolBrief(w, a, btn, risks)}
+    <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
+      .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
+      .join('')}</div><p>${stance[a.stance]}</p>
+    ${skillPanel(a, btn)}
+    ${carePanel(w, a, btn)}
+    ${tacticPanel(w, a, btn)}
+    ${a.mode === 'patrol' || a.mode === 'hunt' ? flankPanel(w, a, btn) : ''}
     ${packingPanel(a)}
     ${offersPanel(a)}
-    <p>${a.units.length >= 5 ? (a.reserveDuty ? '自动调动开启，空载且军饷不足三日时回城减员。' : '理货每天最多 5 G。可在队伍页开启自动调动后备。') : a.recovering ? '钱够六天薪饷后恢复原命令。' : '暂停时选好命令，按继续或走一刻。小队不足四日薪饷时可回城理货。'}</p>`
+    <p>${a.units.length >= 5 ? (a.reserveDuty ? '自动调动开启，空载且军饷不足三日时回城减员。' : '理货每天最多 5 G。可在队伍页开启自动调动后备。') : a.recovering ? '钱够六天薪饷后恢复原命令。' : '暂停会保留命令，休整会停止任务。小队不足四日薪饷时可回城理货。'}</p>`
 }
 function market(a) {
   const m = w.markets[selected],
     at = a.pos === selected
-  const title = `<div class="sub"><h1>${points[selected].name}</h1>${at ? '<strong>本团在此</strong>' : btn('前往这里', 'go', selected, 'gold')}</div>`
+  const title =
+    '<h1>' +
+    points[selected].name +
+    '</h1>' +
+    (at
+      ? '<strong>本团在此</strong>'
+      : '<div class="arrival">' +
+        roadPanel(a, travelView(w, a, selected), btn) +
+        btn('前往这里', 'go', selected, 'gold wide') +
+        '</div>')
+  if (isWild(selected))
+    return (
+      title +
+      '<p>离开商路，按直线距离行军。两队同时靠近就会相遇。点空地可以中途改向，点城镇可返回市场。</p>' +
+      nearby(a)
+    )
   if (!m) return title + watchPanel(a, selected) + nearby(a)
   return (
     title +
@@ -411,7 +446,7 @@ function team(a) {
       const disabled =
         !at || !!u.wounded || u.role === 'leader' || load(a) > a.capacity - roles[u.role].capacity
       const condition = u.wounded ? '伤休 ' + u.wounded + ' 日' : line.includes(u) ? '就绪' : '停战'
-      return `<tr><td>${u.name}</td><td>${u.xp}</td><td class="${line.includes(u) ? 'good' : 'bad'}">${condition}</td><td>${i ? btn('休役', 'standDown', i, '', disabled || s.wage <= 3 || s.wounded >= s.wage - 1) + ' ' + btn('遣散', 'dismiss', i, '', disabled) : ''}</td></tr>`
+      return `<tr><td>${u.name}</td><td>${u.xp}${u.training ? ' · 操练+' + u.training : ''}</td><td class="${line.includes(u) ? 'good' : 'bad'}">${condition}</td><td>${i ? btn('休役', 'standDown', i, '', disabled || s.wage <= 3 || s.wounded >= s.wage - 1) + ' ' + btn('遣散', 'dismiss', i, '', disabled) : ''}</td></tr>`
     })
     .join('')}</table>
   <p>城内可休役，至少保留三人。参战 3、10、25 次各加 1 战力，整日休整可多恢复一天伤势。</p>
@@ -430,6 +465,31 @@ function nearby(a) {
     .map((b) => btn(b.name, 'entity', b.id))
     .join(' ')
 }
+function pursuitWarning(a, b) {
+  const path = route(a.pos, b.pos)
+  const turns = Math.ceil(path.length / 2)
+  const time =
+    path.some(isWild) || isWild(a.pos)
+      ? '野外接近时可能交手'
+      : turns <= 1
+        ? '可能当刻接战'
+        : '沿商路相向，最快约 ' + turns + ' 刻接触'
+  const others = w.actors.filter(
+    (e) =>
+      e !== b &&
+      e.kind === 'raider' &&
+      !e.recovering &&
+      e.cooldown <= 1 &&
+      path.some((id) => contactPoints(e).includes(id)),
+  )
+  return (
+    time +
+    '。' +
+    (others.length
+      ? others.map((e) => e.name).join('、') + '也在沿线，可能先来拦截。'
+      : '其他敌队也可能拦截。')
+  )
+}
 function actors(a, risks) {
   const b = w.actors.find((v) => v.id === focus) ?? a
   return (
@@ -444,7 +504,16 @@ function actors(a, risks) {
             .join('、')}。分货最后一刻可接战，城内安全。手动追缴的货物归本团。</p>`
         : ''
     }
-    ${b.kind === 'raider' ? `<p>全队接战 · ${forecast(a, b, b.pos)}</p><p>${flankForecast(w, a, b)}</p>` : ''}
+    ${
+      b.kind === 'raider'
+        ? `<h3>接战预估 · 相距 ${route(a.pos, b.pos).length} 步</h3>
+ <div class="chips">${Object.entries(stances)
+   .map(([k, v]) => btn(v, 'stance', k, a.stance === k ? 'active' : ''))
+   .join('')}</div>
+ <p>${pursuitWarning(a, b)}<br>${forecast(a, b, b.pos)}</p><p>${flankForecast(w, a, b)}</p>`
+        : ''
+    }
+    ${b.kind === 'raider' ? skillPanel(a, btn) : ''}
     ${btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
       : '') +
     patrolPanel(w, a, btn, risks) +
@@ -459,6 +528,34 @@ function actors(a, risks) {
       .join('')
   )
 }
+let chosen = null,
+  reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+let shown = null,
+  hideTimer
+function showBattle(r, replay = false) {
+  const box = el('fight')
+  clearTimeout(hideTimer)
+  if (!r) {
+    box.hidden = true
+    box.innerHTML = ''
+    return
+  }
+  box.hidden = false
+  box.innerHTML = banner(r, btn, !reduced)
+  if (replay) box.scrollIntoView({ block: 'center' })
+  hideTimer = setTimeout(() => showBattle(null), replay ? 8000 : 3900)
+}
+function lastBattle() {
+  const r = w.battles?.[0]
+  if (r !== shown) {
+    shown = r
+    if (!r || catchingUp || r.tick < w.tick - 3) showBattle(null)
+    else showBattle(r)
+  }
+  if (r)
+    el('report').innerHTML +=
+      `<div class="sub last-fight"><span>上次交锋 · ${head(r)}${p().mode === 'hunt' && p().job.id !== r.enemy ? ' · 仍在' + state(p()) : ''}</span><div>${btn('回放', 'replay', r.tick)} ${btn('详情', 'detail', r.tick)}</div></div>`
+}
 function draw() {
   const a = p(),
     s = stats(a)
@@ -468,7 +565,7 @@ function draw() {
   el('run').textContent = clock.running ? 'Ⅱ 暂停' : '▶ 继续'
   el('speed').value = clock.ms
   el('status').innerHTML = [
-    ['所在位置', points[a.pos].name.split(' ·')[0]],
+    ['冬哨边境 · 你的位置', landing(a)],
     ['资金', a.cash + ' G'],
     ['每日薪饷', s.wage + ' G'],
     ['战力', s.power],
@@ -477,6 +574,9 @@ function draw() {
   ]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`)
     .join('')
+  el('growth').innerHTML = masteryBrief(w, a, btn)
+  el('returning').hidden = !offline
+  el('returning').innerHTML = offline ? offline + btn('知道了', 'dismissReturn') : ''
   const needRows = tab === 'rule' && aid.global ? rankNeeds(w, a, aid.good) : []
   const dispatch = needRows.find((r) => !r.reason)?.deal
   const preview = dispatch ? (dispatch.from === a.pos ? dispatch.to : dispatch.from) : null
@@ -485,7 +585,44 @@ function draw() {
   const risks = tab === 'actors' || tab === 'plan' ? rankRelief(w, a) : []
   if (tab === 'actors' || (a.mode === 'patrol' && a.reliefFirst)) view.intercept = risks[0]?.pos
   el('chart').innerHTML = render(w, selected, tab === 'actors' ? focus : 'us', view)
-  el('road').innerHTML = roadPanel(a, view, btn)
+  const svg = el('chart').firstElementChild
+  svg.style.width = zoom * 100 + '%'
+  el('destination').innerHTML = direction(w, view, selected, tab, btn)
+  const body = roadPanel(a, view, btn)
+  const previewing = tab === 'market' && selected !== a.pos
+  el('road').innerHTML = previewing ? '' : body
+  if (previewing) el('destination').innerHTML += '<div class="journey">' + body + '</div>'
+  const on = w.automation?.current
+  const opened = el('automation').querySelector('details[open]')
+  el('automation').innerHTML =
+    on || w.automation?.previous
+      ? (on
+          ? '<div class="sub"><strong>' +
+            (clock.running ? '● 自动执行中' : 'Ⅱ 已暂停 · 保留命令') +
+            '</strong><div>' +
+            btn(clock.running ? '暂停' : '恢复', 'run') +
+            ' ' +
+            btn('停止任务', 'mode', 'rest') +
+            '</div></div>'
+          : '') + automationView(w)
+      : ''
+  if (opened) el('automation').querySelector('details')?.setAttribute('open', '')
+  el('quick').innerHTML =
+    !on && a.mode === 'rest' && !a.errand
+      ? btn('▶ 自主跑商', 'mode', 'trade', 'gold') +
+        btn('巡路讨赏', 'mode', 'patrol') +
+        btn('当地谋生', 'mode', 'work')
+      : btn(state(a) + ' · 指挥', 'openPlan')
+  el('report').innerHTML = report
+    ? '<strong>本团实况 · ' +
+      time(Math.max(0, report.tick - 1)) +
+      '</strong>　' +
+      report.summary +
+      (report.delta ? '<div class="good">' + report.delta + '</div>' : '')
+    : '<strong>你是无冠战团的队长。</strong> 卫士和斥候与你一同驻扎在灰石城。点空地选目的地，或接一单生意。'
+  if (!report && w.tick) el('report').textContent = '无冠战团 · ' + state(a) + ' · ' + landing(a)
+
+  lastBattle()
   el('tabs').innerHTML = Object.entries(names)
     .map(([k, v]) => btn(v, 'tab', k, k === tab ? 'on' : ''))
     .join('')
@@ -497,7 +634,15 @@ function draw() {
     el('panel').innerHTML =
       tab === 'warehouse'
         ? depotPanel(w, a, selected, depotGood, btn)
-        : { plan, team, actors, market, rule: rulePanel }[tab](a, risks, needRows)
+        : {
+            plan,
+            team,
+            combat: () => combatPanel(w, a, btn, chosen, reduced),
+            mastery: () => masteryPanel(w, a, btn),
+            actors,
+            market,
+            rule: rulePanel,
+          }[tab](a, risks, needRows)
   el('filter').textContent = personal ? '查看全境' : '只看本团'
   el('journal').innerHTML =
     w.log
@@ -519,16 +664,64 @@ function draw() {
 function save() {
   if (readError || catchingUp) return
   try {
-    localStorage.setItem(key, JSON.stringify({ world: w, clock }))
-    el('saved').textContent = offline + '本机已保存 · 关闭后依原速度推进，单次最多 72 小时'
+    localStorage.setItem(key, JSON.stringify({ world: w, clock, report, single, reduced }))
+    el('saved').textContent =
+      '本机已保存 · ' + (clock.running ? '关闭后依原速度推进，单次最多 72 小时' : '暂停时关闭不会推进')
   } catch {
     el('saved').textContent = '本机存档不可用，关闭页面会丢失进度。'
   }
 }
 function runTick() {
+  const start = measure(w)
   tick(w)
+  report = after(w, start)
+  if (single && p().mode === 'rest' && !p().errand) {
+    clock.running = false
+    single = false
+    clock.remainder = 0
+  }
 }
-const warehouseCash = () => Object.values(w.depots ?? {}).reduce((n, d) => n + d.cash, 0)
+function autoTick() {
+  if (clock.running) runTick()
+}
+function issue(cmd) {
+  if (!command(w, cmd)) return
+  showBattle(null)
+  tab = 'plan'
+  following = true
+  single = ['move', 'hunt', 'supply'].includes(cmd.type) || (cmd.type === 'aid' && p().mode === 'rest')
+  clock.remainder = 0
+  clock.running = cmd.type !== 'rest'
+  if (clock.running) runTick()
+  else
+    report = {
+      tick: w.tick,
+      summary:
+        '已停止任务，原地休整。保留货物 ' +
+        load(p()) +
+        ' 件。' +
+        (towns[p().pos] ? '' : '野外仍有遇袭风险。'),
+    }
+}
+function locate(id) {
+  const chart = el('chart'),
+    svg = chart.firstElementChild
+  const loc = points[id]
+  chart.scrollLeft = (svg.clientWidth * loc.x) / 900 - chart.clientWidth / 2
+  chart.scrollTop = (svg.clientHeight * loc.y) / 570 - chart.clientHeight / 2
+}
+function wildClick(e) {
+  const svg = e.target.closest('#chart svg')
+  if (!svg || e.target.closest('[data-act]') || catchingUp) return
+  showBattle(null)
+  const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse())
+  const id = wildPoint(point.x, point.y)
+  if (!id) return
+  following = false
+  selected = id
+  tab = 'market'
+  draw()
+}
 async function update() {
   if (catchingUp) return
   let count = 0
@@ -536,23 +729,27 @@ async function update() {
   if (!count) return
   // Keep the prior snapshot intact until the entire elapsed interval is settled.
   catchingUp = true
-  const cash = p().cash,
-    stored = warehouseCash(),
-    units = w.totals.playerSales,
-    wins = w.totals.playerWins
+  const start = measure(w)
+  const ledger = count > 1 ? openAbsence(w) : null
   document.body.inert = true
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < count && clock.running; i++) {
     if (count > 500 && i % 500 === 0) {
       el('date').textContent = '补算中 ' + i + ' / ' + count
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
     runTick()
+    if (ledger) recordAbsence(ledger, w)
   }
-  if (count > 1)
-    offline = `离开期间经过 ${count} 刻，随身资金变化 ${p().cash - cash} G${w.depots ? '，仓款变化 ' + (warehouseCash() - stored) + ' G' : ''}，交货 ${w.totals.playerSales - units} 份，获胜 ${w.totals.playerWins - wins} 次 · `
+  count = w.tick - start.tick
+  if (count > 1) {
+    offline = absenceView(ledger, w)
+    shown = w.battles?.[0]
+    showBattle(null)
+  }
   document.body.inert = false
   catchingUp = false
   draw()
+  if (following && start.pos !== p().pos) locate(p().pos)
   save()
 }
 function start() {
@@ -563,6 +760,10 @@ function start() {
       if (data.world.version !== 1 || !data.clock || !data.world.actors?.length) throw Error()
       w = data.world
       clock = data.clock
+      report = data.report ?? null
+      single = !!data.single
+      reduced = data.reduced ?? reduced
+      shown = w.battles?.[0]
     }
   } catch {
     readError = true
@@ -570,12 +771,13 @@ function start() {
   }
   if (!w) {
     w = createWorld()
-    clock = createClock(Date.now())
+    clock = { ...createClock(Date.now()), ms: 2000 }
   }
   draw()
   update()
   save()
-  el('chart').scrollLeft = (el('chart').scrollWidth - el('chart').clientWidth) / 2
+  locate(p().pos)
+  el('chart').addEventListener('click', wildClick)
   setInterval(update, 250)
   window.addEventListener('pagehide', () => {
     update()
@@ -586,14 +788,14 @@ function start() {
     save()
   })
   el('speed').onchange = (e) => {
-    configure(clock, Date.now(), runTick, { ms: Number(e.target.value) })
+    configure(clock, Date.now(), autoTick, { ms: Number(e.target.value) })
     draw()
     save()
   }
   document.addEventListener('change', (e) => {
     const input = e.target
     if (input.id.startsWith('depot') && tab === 'warehouse') {
-      sync(clock, Date.now(), runTick)
+      sync(clock, Date.now(), autoTick)
       if (input.id === 'depotTown') selected = input.value
       else if (input.id === 'depotGood' && !w.depots?.[selected]) depotGood = input.value
       else {
@@ -633,15 +835,60 @@ function start() {
     const node = e.target.closest('[data-act]')
     if (!node || catchingUp) return
     const { act, id } = node.dataset
-    sync(clock, Date.now(), runTick)
+    const fromGrowth = el('growth').contains(node)
+    const fromPanel = el('panel').contains(node)
+    sync(clock, Date.now(), autoTick)
     if (el('panel').contains(node)) node.blur()
+    if (['loc', 'entity', 'center'].includes(act)) showBattle(null)
     switch (act) {
+      case 'battle':
+        chosen = Number(id)
+        break
+      case 'motion':
+        reduced = !reduced
+        showBattle(null)
+        break
+      case 'hideFight':
+        showBattle(null)
+        break
+      case 'detail':
+        tab = 'combat'
+        chosen = Number(id)
+        showBattle(null)
+        break
+      case 'replay':
+        showBattle(
+          w.battles?.find((r) => r.tick === Number(id)),
+          true,
+        )
+        break
+      case 'openPlan':
+        tab = 'plan'
+        following = true
+        el('tabs').scrollIntoView()
+        break
+      case 'center':
+        tab = 'plan'
+        following = true
+        focus = 'us'
+        break
+      case 'zoom':
+        zoom = Math.min(2.5, Math.max(1, zoom + Number(id) * 0.5))
+        break
+      case 'mastery': {
+        const before = measure(w)
+        if (command(w, { type: act, id })) report = after(w, before)
+        break
+      }
+      case 'dismissReturn':
+        offline = ''
+        break
       case 'run':
-        configure(clock, Date.now(), runTick, { running: !clock.running })
+        configure(clock, Date.now(), autoTick, { running: !clock.running })
         break
       case 'day':
       case 'step':
-        configure(clock, Date.now(), runTick, { running: false })
+        configure(clock, Date.now(), autoTick, { running: false })
         for (let n = 0; n < (act === 'day' ? 4 : 1); n++) runTick()
         break
       case 'reset':
@@ -649,10 +896,16 @@ function start() {
           w = createWorld()
           depotGood = 'grain'
           Object.assign(aid, { global: true, good: 'all', gap: 1, expanded: false })
-          clock = createClock(Date.now())
+          clock = { ...createClock(Date.now()), ms: 2000 }
           tab = 'plan'
           focus = 'us'
           following = true
+          report = null
+          chosen = null
+          shown = null
+          showBattle(null)
+          single = false
+          zoom = 1
           offline = ''
           readError = false
         }
@@ -675,10 +928,7 @@ function start() {
         break
       case 'aid': {
         const [to, good, from] = id.split(':')
-        if (command(w, { type: 'aid', to, good, from })) {
-          tab = 'plan'
-          following = true
-        }
+        issue({ type: 'aid', to, good, from })
         break
       }
       case 'reserve':
@@ -701,6 +951,10 @@ function start() {
         break
       case 'tab':
         tab = id
+        if (tab === 'combat') {
+          chosen = null
+          showBattle(null)
+        }
         if (tab === 'actors') focus = 'us'
         if (tab === 'warehouse') {
           if (!towns[selected]) selected = Object.keys(w.depots ?? {})[0] ?? 'gray'
@@ -753,10 +1007,7 @@ function start() {
         command(w, { type: act, value: id === 'gaps' })
         break
       case 'contract':
-        if (command(w, { type: 'watch', to: id, contract: true })) {
-          tab = 'plan'
-          following = true
-        }
+        issue({ type: 'watch', to: id, contract: true })
         break
       case 'renew':
         command(w, { type: 'renew', value: false })
@@ -790,6 +1041,7 @@ function start() {
       case 'equip':
         if (command(w, { type: act, to: id })) runTick()
         break
+      case 'skill':
       case 'care':
       case 'tactic':
       case 'flank':
@@ -811,13 +1063,31 @@ function start() {
       default: {
         const [to, good, privateSale] = id.split(':')
         const type = act === 'mode' ? id : act === 'go' ? 'move' : act
-        if (command(w, { type, id, to, good, privateSale: privateSale === 'private' })) {
-          tab = 'plan'
-          following = true
-        }
+        issue({ type, id, to, good, privateSale: privateSale === 'private' })
       }
     }
     draw()
+    if (
+      ['center', 'zoom', 'reset'].includes(act) ||
+      (following && ['mode', 'go', 'step', 'day', 'hunt', 'supply'].includes(act))
+    )
+      locate(selected)
+    if (
+      window.innerWidth <= 1020 &&
+      ((act === 'tab' && (fromGrowth || id === 'combat')) ||
+        act === 'detail' ||
+        act === 'battle' ||
+        (act === 'entity' && id !== 'us'))
+    )
+      el('tabs').scrollIntoView()
+    if (
+      window.innerWidth <= 1020 &&
+      fromPanel &&
+      ['mode', 'contract', 'hunt', 'escort', 'go', 'watch', 'aid', 'supply'].includes(act) &&
+      tab === 'plan'
+    )
+      window.scrollTo(0, 0)
+    if (window.innerWidth <= 1020 && act === 'mastery') window.scrollTo(0, 0)
     save()
   })
 }

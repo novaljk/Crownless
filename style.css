@@ -1,3 +1,204 @@
+#fight {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  width: min(410px, 95%);
+  padding: 10px 14px;
+  background: #162728fa;
+  border: 1px solid #d6b26d;
+  border-radius: 9px;
+  box-shadow: 0 8px 30px #342d1c70;
+  font-size: 14px;
+}
+#fight .sub:last-child {
+  margin-top: 6px;
+}
+.battle-scene {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+  border-radius: 5px;
+}
+#fight .charge {
+  animation: charge 1.5s ease-out both;
+}
+#fight .fall {
+  animation-name: retreat;
+}
+#fight .spark {
+  animation: spark 1.55s both;
+  transform-origin: 180px 50px;
+}
+.spark {
+  opacity: 0;
+}
+.fighter.hurt {
+  transform: translate(-6px, 0) rotate(-58deg);
+  opacity: 0.73;
+}
+#fight .hurt-label {
+  animation: mark 1.65s both;
+}
+@keyframes mark {
+  0%,
+  52% {
+    opacity: 0;
+  }
+  70%,
+  100% {
+    opacity: 1;
+  }
+}
+#fight .hurt {
+  animation: injury 1.65s both;
+}
+@keyframes charge {
+  0%,
+  15% {
+    transform: translateX(-52px);
+  }
+  45% {
+    transform: translateX(14px);
+  }
+  57% {
+    transform: translateX(2px);
+  }
+  100% {
+    transform: translateX(12px);
+  }
+}
+@keyframes retreat {
+  0%,
+  15% {
+    transform: translateX(-52px);
+  }
+  45% {
+    transform: translateX(6px);
+  }
+  100% {
+    transform: translateX(-40px);
+  }
+}
+@keyframes spark {
+  0%,
+  42% {
+    opacity: 0;
+    transform: scale(0.1);
+  }
+  47% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  68%,
+  100% {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+@keyframes injury {
+  0%,
+  45% {
+    transform: none;
+    opacity: 1;
+  }
+  66% {
+    transform: translate(-6px, 0) rotate(-64deg);
+  }
+}
+.last-fight {
+  border-top: 1px solid #ffffff21;
+  padding-top: 6px;
+  margin-top: 6px;
+}
+.arrival {
+  margin-top: 12px;
+}
+.arrival .road-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+#panel summary {
+  cursor: pointer;
+  color: var(--dim);
+  margin: 10px 0;
+}
+@media (max-width: 1020px) {
+  .arrival {
+    display: none;
+  }
+}
+@media (min-width: 1021px) {
+  #destination:not(:empty) {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  #fight {
+    font-size: 13px;
+    padding: 6px 10px;
+  }
+  #fight .battle-scene {
+    max-height: 88px;
+  }
+}
+#fight .escape .charge.left {
+  animation-name: withdraw;
+}
+#fight .escape .charge.right {
+  animation-name: hold;
+}
+#fight .guard .charge.left:not(.fall) {
+  animation-name: hold;
+}
+#fight .attack .charge.left {
+  animation-duration: 1.35s;
+}
+#fight .wall {
+  animation: brace 1.55s both;
+}
+.last-fight > div {
+  flex-shrink: 0;
+}
+.last-fight button {
+  font-size: 13px;
+  padding: 6px 8px;
+}
+@keyframes withdraw {
+  from {
+    transform: translateX(5px);
+  }
+  to {
+    transform: translateX(-78px);
+  }
+}
+@keyframes hold {
+  0% {
+    transform: translateX(-18px);
+  }
+  40% {
+    transform: translateX(3px);
+  }
+  56% {
+    transform: translateX(-6px);
+  }
+  100% {
+    transform: translateX(1px);
+  }
+}
+@keyframes brace {
+  0%,
+  12% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  30%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
 :root {
   color-scheme: dark;
   --bg: #101b1c;
@@ -513,4 +714,172 @@ footer button {
     font-size: 13px;
     padding: 6px 7px;
   }
+}
+.wrap {
+  min-height: 68px;
+}
+.status {
+  padding: 12px 0;
+}
+.status b {
+  font-size: 18px;
+}
+#growth button {
+  margin: 0 0 12px;
+  padding: 8px 15px;
+  background: linear-gradient(90deg, #2c443d, #1c302e);
+  border-color: #425e50;
+}
+#growth .meter {
+  height: 8px;
+  overflow: hidden;
+}
+#growth .meter i {
+  background: linear-gradient(90deg, #b28c4b, #ffda8b);
+}
+#returning {
+  margin-bottom: 12px;
+  padding: 12px;
+  background: #30453a;
+  border-left: 4px solid var(--gold);
+}
+.atlas {
+  position: relative;
+}
+#chart {
+  overflow: auto;
+  max-height: min(62vh, 750px);
+  cursor: crosshair;
+  scrollbar-width: thin;
+}
+.lens {
+  position: absolute;
+  bottom: 9px;
+  right: 11px;
+  display: flex;
+  gap: 3px;
+}
+.lens button {
+  font-size: 14px;
+  padding: 5px 9px;
+  background: #233834ef;
+  border: 1px solid #ffedbcad;
+}
+#quick {
+  display: none;
+}
+#report,
+#destination:not(:empty),
+#automation:not(:empty) {
+  padding: 11px 17px;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+#report {
+  background: #253c36;
+}
+#report .good {
+  font-weight: bold;
+}
+#automation:not(:empty) {
+  border-left: 3px solid #97d4b7;
+}
+#automation summary {
+  margin-top: 4px;
+}
+#destination:not(:empty) {
+  background: #203531;
+}
+#destination .journey {
+  margin-top: 6px;
+}
+#destination h2 {
+  font-size: 14px;
+}
+#destination p {
+  margin-bottom: 0;
+}
+#road:empty {
+  display: none;
+}
+.key {
+  padding: 8px 16px;
+}
+#panel .card {
+  margin-top: 12px;
+}
+@media (max-width: 1020px) {
+  #quick {
+    display: flex;
+    gap: 6px;
+    padding: 8px;
+  }
+  #quick button {
+    font-size: 14px;
+    padding: 7px 3px;
+    flex: 1;
+  }
+  #chart {
+    max-height: 42vh;
+  }
+  #chart svg {
+    min-width: 0;
+  }
+  .wrap {
+    padding: 9px 0;
+  }
+}
+@media (max-width: 690px) {
+  #growth button {
+    font-size: 13px;
+    padding: 5px 8px;
+    margin-bottom: 8px;
+  }
+  #growth button .muted {
+    font-size: 12px;
+  }
+  .status b {
+    font-size: 15px;
+  }
+  #report,
+  #destination:not(:empty),
+  #automation:not(:empty) {
+    padding: 8px 10px;
+  }
+  .lens {
+    bottom: 3px;
+    right: 3px;
+  }
+  .lens button {
+    padding: 3px 7px;
+    font-size: 12px;
+  }
+  #chart svg {
+    min-width: 490px;
+  }
+}
+
+#report {
+  line-height: 1.6;
+}
+#report strong {
+  color: #ffdc96;
+}
+#growth button:hover {
+  border-color: var(--gold);
+}
+#growth .muted {
+  color: var(--ink);
+}
+#panel .live {
+  background: #203630;
+  border: 1px solid #44675a;
+  border-radius: 6px;
+  padding: 10px;
+}
+#panel .live h3 {
+  margin-top: 0;
+}
+#panel .live .sub {
+  margin-bottom: 6px;
 }

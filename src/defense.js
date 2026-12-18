@@ -20,7 +20,7 @@ export function roadResults(w) {
   const roads = new Map()
   for (const event of w.roadOutcomes ?? []) {
     const { pos, outcome, stolen, cross, tick } = event
-    if (w.tick - tick >= 28) continue
+    if (!pos || w.tick - tick >= 28) continue
     if (!roads.has(pos)) roads.set(pos, { pos, loss: 0, player: 0, guard: 0, stolen: 0, cross: 0 })
     const row = roads.get(pos)
     row[outcome]++

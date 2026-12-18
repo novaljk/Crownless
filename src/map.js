@@ -1,4 +1,7 @@
-// Coordinates are for the 900 × 570 map. Travel time comes from roads.
+import { closePass, coordinates, isWild, wildRoute, wildSteps } from './wild.js'
+export { wildPoint, isWild, wildPace, contactRadius } from './wild.js'
+
+// Coordinates are for the 900 × 570 map. Roads retain their own travel time.
 export const towns = {
   gray: { name: '灰石城', x: 448, y: 284 },
   wheat: { name: '白麦村', x: 355, y: 474 },
@@ -26,7 +29,20 @@ export const roads = [
   ['wheat', 'reed', 3],
 ]
 
-export const points = { ...towns }
+// Look up arbitrary save IDs without registering every mouse position as a
+// permanent road point. Enumeration stays confined to the original graph.
+export const points = new Proxy(
+  { ...towns },
+  {
+    get(target, id) {
+      return isWild(id) ? coordinates(id) : target[id]
+    },
+    getOwnPropertyDescriptor(target, id) {
+      if (isWild(id)) return { configurable: true, value: coordinates(id) }
+      return Object.getOwnPropertyDescriptor(target, id)
+    },
+  },
+)
 const neighbors = new Map(Object.keys(towns).map((id) => [id, []]))
 
 for (const [from, to, steps] of roads) {
@@ -51,9 +67,13 @@ for (const [from, to, steps] of roads) {
 
 // One edge costs one tick. A newly blocked starting point may still be left.
 export function route(from, to, blocked = []) {
-  if (from === to || !neighbors.has(from) || !neighbors.has(to)) return []
+  if (from === to) return []
   const visited = new Set(blocked)
   if (visited.has(to)) return []
+  if (!neighbors.has(from) || !neighbors.has(to)) {
+    if (!valid(from) || !valid(to)) return []
+    return wildRoute(points[from], points[to], to, visited)
+  }
   visited.add(from)
   const queue = [from]
   const parent = new Map()
@@ -73,6 +93,41 @@ export function route(from, to, blocked = []) {
   return []
 }
 
+function valid(id) {
+  return neighbors.has(id) || isWild(id)
+}
+
+// Preserve distance[from][to] and the enumerable road neighbors used for
+// retreat choices. Only the finite road-to-road table is kept in memory.
+function distancesFrom(from) {
+  const known = {}
+  const start = points[from]
+  const road = neighbors.has(from)
+  for (const to of neighbors.keys())
+    known[to] = road ? route(from, to).length : wildSteps(start, points[to])
+  return new Proxy(known, {
+    get(target, to) {
+      if (!isWild(to)) return target[to]
+      return from === to ? 0 : wildSteps(start, coordinates(to))
+    },
+  })
+}
+
+const fixed = Object.fromEntries([...neighbors.keys()].map((id) => [id, distancesFrom(id)]))
+export const distance = new Proxy(fixed, {
+  get(target, from) {
+    return isWild(from) ? distancesFrom(from) : target[from]
+  },
+})
+
+function met(a, b, c, d) {
+  if (!valid(b) || !valid(d)) return false
+  if (b === d || (a === d && c === b)) return true
+  if (!isWild(a) && !isWild(b) && !isWild(c) && !isWild(d)) return false
+  if ((a === b && towns[a]) || (c === d && towns[c])) return false
+  return closePass(points[a], points[b], points[c], points[d])
+}
+
 // Resolve all moves before testing for contacts. Sharing only the starting
 // point does not count as an encounter when the parties move apart.
 export function advance(actors, goals, blocked = []) {
@@ -87,7 +142,7 @@ export function advance(actors, goals, blocked = []) {
     const a = actors[i]
     for (let j = i + 1; j < actors.length; j++) {
       const b = actors[j]
-      if (a.pos === b.pos || (a.pos === starts[j] && b.pos === starts[i])) {
+      if (met(starts[i], a.pos, starts[j], b.pos)) {
         contacts.push([a.id, b.id])
       }
     }

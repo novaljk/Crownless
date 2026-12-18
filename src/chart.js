@@ -1,7 +1,7 @@
 import { trafficAt } from './traffic.js'
 import { rewardFor } from './bounty.js'
-import { towns, roads, points, route } from './map.js'
-import { terrainNames, terrainAt } from './terrain.js'
+import { towns, roads, points, route, isWild } from './map.js'
+import { groves, terrainNames, terrainAt } from './terrain.js'
 import { goods } from './market.js'
 const colors = { player: '#e7ac40', merchant: '#267667', guard: '#426198', raider: '#a6422a' }
 function land() {
@@ -22,17 +22,7 @@ function land() {
         r = 8 + rand() * 14
       terrain += `<g transform="translate(${x} ${y}) scale(${r / 16})" stroke="#776948" stroke-width="1.2"><path fill="#cbbb91" d="M-16 9L0 -12 17 9"/><path fill="#998961" d="M0 -12L17 9 5 4 0 7Z"/><path d="M-6 -4L0 -12 7 -3 1 -6 -2 -3Z" fill="#f6edce" stroke="none"/></g>`
     }
-  for (const [cx, cy] of [
-    [127, 130],
-    [540, 175],
-    [604, 399],
-    [262, 350],
-    [790, 532],
-    [48, 492],
-    [341, 144],
-    [710, 260],
-    [46, 196],
-  ]) {
+  for (const [cx, cy] of groves) {
     for (let i = 0; i < 40; i++) {
       const x = cx + (rand() + rand() - 1) * 73,
         y = cy + (rand() + rand() - 1) * 43
@@ -103,9 +93,14 @@ export function render(w, focus, actorId, view) {
     const angle = (Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI
     chart += `<path pointer-events="none" transform="translate(${(to.x + from.x) / 2} ${(to.y + from.y) / 2}) rotate(${angle})" d="M-16 -3H3V-9L17 0 3 9V3H-16Z" stroke="#fff2c7" stroke-width="1.5" fill="#a43418"/>`
   }
-  for (const [id, { name, x, y }] of Object.entries(points)) {
+  const locations = new Set([...Object.keys(points), focus, ...w.actors.map((a) => a.pos)])
+  if (isWild(player.goal)) locations.add(player.goal)
+  let flags = ''
+  for (const id of locations) {
+    const { name, x, y } = points[id]
+    const wild = isWild(id)
     const large = ['gray', 'fort', 'iron'].includes(id)
-    const selected = id === focus
+    const selected = id === focus || (wild && player.goal === id)
     const { loads, guarded } = trafficAt(w, id)
     const fill = !loads ? '#fae4b2' : guarded * 2 >= loads ? '#448c83' : '#db7d33'
     const label = towns[id]
@@ -114,8 +109,11 @@ export function render(w, focus, actorId, view) {
       <rect x="-40" y="23" width="80" height="27" fill="#fbf0cb" rx="4" stroke="#a59161"/>
       <text text-anchor="middle" fill="#302f22" font-size="18" font-weight="bold" y="43">${name}</text>`
       : `<circle class="rim" r="${loads ? 8 : 5}" stroke="#644a30" fill="${fill}" stroke-width="2"/>`
-    const description = towns[id] ? name : name + ' · ' + terrainNames[terrainAt(id)]
-    chart += `<g role="button" tabindex="0" data-act="loc" data-id="${id}" aria-label="${description}" transform="translate(${x} ${y})"><title>${description}${loads ? ` · 近七日载货 ${loads} 趟，有护卫 ${guarded} 趟` : ''}</title>
+    const description = wild ? name : towns[id] ? name : name + ' · ' + terrainNames[terrainAt(id)]
+    if (wild) {
+      chart += `<g pointer-events="none" transform="translate(${x} ${y})"><circle r="6" fill="#994314" stroke="#fff3c8" stroke-width="2"/>${selected ? '<circle r="13" stroke="#793d16" stroke-width="2" fill="none"/><path stroke="#793d16" stroke-width="2" d="M0 -19v11 M0 8v11 M-19 0h11 M8 0h11"/>' : ''}</g>`
+    } else
+      chart += `<g role="button" tabindex="0" data-act="loc" data-id="${id}" aria-label="${description}" transform="translate(${x} ${y})"><title>${description}${loads ? ` · 近七日载货 ${loads} 趟，有护卫 ${guarded} 趟` : ''}</title>
       <circle r="19" fill="transparent"/>${selected ? '<circle r="26" stroke="#a8691e" stroke-width="3" fill="none"/>' : ''}${label}</g>`
     const own = w.depots?.[id]
     const rivals = Object.values(w.rivals ?? {}).filter((d) => d.to === id)
@@ -133,7 +131,7 @@ export function render(w, focus, actorId, view) {
     }
     const group = w.actors.filter((a) => a.pos === id)
     group.forEach((a, i) => {
-      const dy = towns[id] ? -39 : -21
+      const dy = towns[id] ? -39 : y < 44 ? 25 : -24
       const loot = a.kind === 'raider' && Object.values(a.cargo).reduce((n, x) => n + x, 0)
       const moved = a.retreat?.tick === w.tick
       const order = w.bounties[a.id]
@@ -154,11 +152,13 @@ export function render(w, focus, actorId, view) {
                 : '撤伏'
               : '') || bounty
       const dx = (id === 'iron-pine-1' ? -32 : 0) + (i - (group.length - 1) / 2) * 32
-      chart += `<g role="button" tabindex="0" transform="translate(${x + dx} ${y + dy})" data-act="entity" data-id="${a.id}" aria-label="${a.name}"><title>${a.name} · ${name}${bounty ? ' · ' + bounty : ''}</title>
+      const fx = Math.max(17, Math.min(883, x + dx))
+      flags += `<g role="button" tabindex="0" transform="translate(${fx} ${y + dy})" data-act="entity" data-id="${a.id}" aria-label="${a.name}"><title>${a.name} · ${name}${bounty ? ' · ' + bounty : ''}</title>
+      ${a.id === 'us' ? '<circle r="19" fill="#362918" stroke="#ffe7a1" stroke-width="2"/>' : ''}
       <path class="rim" d="M-14 -15H14V7L0 17 -14 7Z" fill="${colors[a.kind]}" stroke="#fff2c7" stroke-width="2"/>
       ${badge ? `<rect x="-15" y="-29" width="30" height="15" rx="4" fill="#233836" stroke="#ffde8b"/><text fill="#ffde8b" font-size="12" text-anchor="middle" y="-18">${badge}</text>` : ''}
       <text y="6" font-size="16" font-weight="bold" fill="${a.id === 'us' ? '#352814' : 'white'}" text-anchor="middle">${a.id === 'us' ? '我' : a.name[0]}</text></g>`
     })
   }
-  return `<svg viewBox="0 0 900 570" xmlns="http://www.w3.org/2000/svg" aria-label="冬哨边境地图">${chart}</svg>`
+  return `<svg viewBox="0 0 900 570" xmlns="http://www.w3.org/2000/svg" aria-label="冬哨边境地图">${chart}${flags}</svg>`
 }

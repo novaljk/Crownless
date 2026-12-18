@@ -17,6 +17,7 @@
     "care": "node care-study.js",
     "bounty": "node bounty-study.js",
     "relief": "node relief-study.js",
+    "combat": "node combat-study.js",
     "needs": "node need-study.js",
     "simulate": "node simulate.js"
   }
