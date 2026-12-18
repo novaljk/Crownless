@@ -106,7 +106,12 @@ test('holding the line keeps the cargo moving and transfers one step of pay', ()
 
 test('failed interception costs time but never robs the same convoy twice', () => {
   const { w, p, m, r } = guardCase()
+  p.cargo.herb = 1
   tick(w)
+  assert.equal(m.cargo.grain, 2)
+  assert.equal(r.cargo.grain, 0)
+  assert.equal(r.cargo.herb, 1)
+  assert.equal(w.totals.stolen, 1)
   assert.equal(p.cash, 82)
   assert.equal(r.cash, 44)
   assert.equal(m.cash, 90)

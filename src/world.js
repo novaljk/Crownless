@@ -1,4 +1,5 @@
 import { raidTarget } from './raids.js'
+import { loaded, seize, reclaim, sellSpoils } from './spoils.js'
 import { closeAccounts } from './accounts.js'
 import { standDown, recall, autoRecallCost } from './roster.js'
 import { awardShifts, serveShift, staffed, cancelShift, rankPosts } from './contracts.js'
@@ -58,6 +59,14 @@ export function createWorld() {
     worked: {},
     totals: {
       sold: 0,
+      merchantSales: 0,
+      stolen: 0,
+      recovered: 0,
+      fenced: 0,
+      fenceIncome: 0,
+      playerStolen: 0,
+      playerRecovered: 0,
+      packed: 0,
       forged: 0,
       missed: 0,
       fights: 0,
@@ -93,6 +102,10 @@ export function command(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'secure' && (typeof cmd.value === 'boolean' || cmd.value === 'risk')) {
+    a.secure = cmd.value
+    return true
+  }
   if (type === 'coverGaps' && typeof cmd.value === 'boolean') {
     a.coverGaps = cmd.value
     return true
@@ -174,6 +187,8 @@ export function command(w, cmd) {
   )
     cancelShift(w, a, note)
   a.bid = null
+  a.haul = a.salvage = null
+  if (type !== 'trade') a.packing = 0
   a.leg = null
   a.errand = null
   if (type !== 'trade') a.freight = null
@@ -251,6 +266,7 @@ function manageRoster(w, a) {
 
 function plan(w, a) {
   a.bid = null
+  a.haul = null
   if (a.shift) return a.shift.pos
   if (a.pending) {
     const { type, good, role } = a.pending
@@ -273,6 +289,8 @@ function plan(w, a) {
     return null
   }
   if (a.errand) return marketTurn(w, a, note, work)
+  const sale = sellSpoils(w, a, note)
+  if (sale) return sale.goal
   const roster = manageRoster(w, a)
   if (roster) return roster.goal
   if (a.kind === 'guard' || a.kind === 'raider') {
@@ -312,6 +330,21 @@ function plan(w, a) {
   if (a.mode === 'hunt') return byId(w, a.job.id)?.pos
   if (a.mode === 'escort') return byId(w, a.job.id).pos
   if (a.mode === 'rest') return null
+  // Intercept laden raiders while they sort cargo. Signed watches stay put.
+  if (a.mode === 'patrol' && !a.cooldown) {
+    const targets = w.actors.filter(
+      (b) =>
+        b.kind === 'raider' &&
+        loaded(b) &&
+        !towns[b.pos] &&
+        distance[a.pos][b.pos] <= 3 + stats(a).scouts,
+    )
+    if (targets.length)
+      return nearest(
+        a.pos,
+        targets.map((b) => b.pos),
+      )
+  }
   if (a.kind === 'guard' && a.mode === 'patrol' && w.guardContracts !== false) {
     a.bid = guardPost(w, a)
     if (a.bid) return a.bid.pos
@@ -374,7 +407,12 @@ function encounter(w, a, b) {
       w.totals.rewards += amount
       extra = ' 领赏 ' + amount + ' G。'
     }
+    extra += reclaim(w, a, b)
   } else {
+    if (loaded(a)) {
+      w.raids ??= {}
+      w.raids[towns[a.pos] ? b.pos : a.pos] = { tick: w.tick, name: a.name }
+    }
     delay(w, a)
     if (!w.bounties[b.id]) {
       const source = nearest(a.pos, locations)
@@ -384,6 +422,7 @@ function encounter(w, a, b) {
         extra = ' ' + towns[source].name + '悬赏 18 G。'
       }
     }
+    extra += seize(w, a, b)
   }
   note(w, report + extra, a)
   return result
@@ -396,6 +435,7 @@ function delay(w, a) {
 }
 
 function finishHunt(w, p, q) {
+  if (q.kind === 'raider' && q.cooldown && q.sorting && !towns[q.pos] && p.pos === q.pos) return
   p.mode = 'rest'
   p.job = p.goal = null
   note(w, '已接触' + q.name + '。', p)
@@ -406,6 +446,14 @@ export function tick(w) {
   w.tick++
   // Keep old local saves usable as new counters are added.
   for (const key of [
+    'merchantSales',
+    'stolen',
+    'recovered',
+    'fenced',
+    'fenceIncome',
+    'playerStolen',
+    'playerRecovered',
+    'packed',
     'fees',
     'contractPay',
     'guardPay',
@@ -439,6 +487,11 @@ export function tick(w) {
   const waiting = new Set()
   const onErrand = new Set(w.actors.filter((a) => a.errand).map((a) => a.id))
   for (const a of w.actors) {
+    if (a.sorting > 0) {
+      a.sorting--
+      a.busy = true
+      waiting.add(a.id)
+    }
     if (a.breakaway > 0) {
       a.breakaway--
       a.busy = true
@@ -452,10 +505,24 @@ export function tick(w) {
     }
     if (!stats(a).ready) waiting.add(a.id)
     if (waiting.has(a.id)) continue
-    if (a.mode === 'hunt') {
+    if (a.packing > 0 && a.freight) {
+      a.secured = { good: a.freight.good, count: Math.min(a.packing, a.cargo[a.freight.good]) }
+      a.packing = 0
+      a.busy = true
+      waiting.add(a.id)
+      w.totals.packed++
+      note(w, '花一刻加固了 ' + a.secured.count + ' 份' + goods[a.freight.good] + '。', a)
+      continue
+    }
+  }
+  // Pre-move contact must not consume the first sorting tick just because
+  // the target occurs later in the actor list.
+  for (const a of w.actors) {
+    if (a.mode === 'hunt' && !waiting.has(a.id)) {
       const target = byId(w, a.job.id)
       if (a.pos === target.pos) {
         if (target.kind === 'raider') encounter(w, a, target)
+        if (target.sorting) waiting.add(target.id)
         finishHunt(w, a, target)
         waiting.add(a.id)
       }
@@ -465,8 +532,9 @@ export function tick(w) {
   for (const a of w.actors) {
     if (a.mode === 'hunt' && !waiting.has(a.id)) pursuits.set(a.id, a.job.id)
     if (a.mode !== 'raid') continue
-    a.intent = waiting.has(a.id) ? null : raidTarget(w, a)
-    a.ambush = a.intent || a.cooldown || a.recovering || waiting.has(a.id) ? null : ambushPoint(w, a)
+    a.intent = waiting.has(a.id) || loaded(a) ? null : raidTarget(w, a)
+    a.ambush =
+      loaded(a) || a.intent || a.cooldown || a.recovering || waiting.has(a.id) ? null : ambushPoint(w, a)
   }
   const starts = new Map(w.actors.map((a) => [a.id, a.pos]))
   for (let i = 0; i < n; i++) {
@@ -489,6 +557,8 @@ export function tick(w) {
   for (const a of w.actors) {
     if (
       a.mode !== 'escort' ||
+      a.haul ||
+      a.unloadedAt === w.tick ||
       a.recalledAt === w.tick ||
       onErrand.has(a.id) ||
       a.errand ||

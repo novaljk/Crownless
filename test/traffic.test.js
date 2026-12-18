@@ -91,6 +91,8 @@ test('raiders use the previous traffic before the next cart moves', () => {
   assert.equal(b.ambush, null)
   b.pos = 'gray'
   m.cash = 0
+  // The wagon has unloaded. A cashless wagon with goods is still worth chasing.
+  m.cargo.grain = 0
   tick(w)
   assert.equal(b.intent, null)
   assert.equal(b.ambush, post)

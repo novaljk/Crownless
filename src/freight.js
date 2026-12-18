@@ -1,6 +1,8 @@
 import { towns, points, route } from './map.js'
 import { goods, quote, trade } from './market.js'
-import { delayEstimate } from './march.js'
+import { delayEstimate, lookout } from './march.js'
+import { previewBattle } from './company.js'
+import { hazardsFor } from './routing.js'
 
 const locations = Object.keys(towns)
 const kinds = Object.keys(goods)
@@ -29,6 +31,12 @@ export function requests(w) {
 function offer(w, a, job, project = true) {
   const extra = delayEstimate(w, a, project)
   const loaded = sum(a.cargo) > 0
+  // Estimate only what can be seen at the loading town. Recheck upon arrival.
+  const threats =
+    !loaded && a.secure === 'risk'
+      ? lookout(w, a, project).enemies.filter((b) => previewBattle(a, b, a.stance).outcome === 'loss')
+      : []
+  const danger = threats.length ? hazardsFor({ actors: threats }, { ...a, cooldown: 0 }) : []
   let best = null
   for (const good of job?.good ? [job.good] : kinds) {
     if (loaded && !a.cargo[good]) continue
@@ -44,7 +52,16 @@ function offer(w, a, job, project = true) {
         const n = Math.min(buyer.target[good] - buyer.stock[good], available)
         if (n <= 0) continue
         const allowance = extra(a.pos === from ? to : from)
-        const length = distance[a.pos][from] + distance[from][to] + (loaded ? 1 : 2) + allowance
+        const unsafe =
+          !loaded &&
+          a.secure === 'risk' &&
+          a.pos === from &&
+          route(from, to).some(
+            (p) => danger.includes(p) || w.tick + Number(project) - w.raids?.[p]?.tick <= 28,
+          )
+        const packing = !loaded && (a.secure === true || unsafe) ? 1 : 0
+        const length =
+          distance[a.pos][from] + distance[from][to] + (loaded ? 1 : 2) + allowance + packing
         let cost = 0,
           revenue = 0
         for (let i = 0; i < n; i++) {
@@ -65,7 +82,19 @@ function offer(w, a, job, project = true) {
           revenue += bid
           const score = (revenue - cost) / length
           if (!best || score > best.score)
-            best = { from, to, good, count: i + 1, score, cost, revenue, loaded, length, allowance }
+            best = {
+              from,
+              to,
+              good,
+              count: i + 1,
+              score,
+              cost,
+              revenue,
+              loaded,
+              length,
+              allowance,
+              packing,
+            }
         }
       }
     }
@@ -178,7 +207,7 @@ export function marketTurn(w, a, note, work) {
     return work(w, a)
   }
   const { from, to, good, count, loaded } = deal
-  if (loaded && a.freight && a.freight.to !== to) {
+  if (loaded && a.freight?.good === good && a.freight.to !== to) {
     note(w, `${a.name}原买家不能收货，改送${towns[to].name}。`, a)
     a.freight.to = to
   }
@@ -191,10 +220,12 @@ export function marketTurn(w, a, note, work) {
   if (loaded) {
     w.totals.sold += moved
     if (a.id === 'us') w.totals.playerSales += moved
+    if (a.kind === 'merchant') w.totals.merchantSales += moved
     if (a.errand?.phase === 'deliver') w.totals.supplied += moved
-    if (!a.cargo[good]) a.freight = null
+    if (a.freight?.good === good && !a.cargo[good]) a.freight = null
   } else {
     a.freight = { from, to, good, loadedAt: w.tick }
+    if (deal.packing && moved) a.packing = moved
     if (a.errand?.phase === 'export') a.errand.phase = 'return'
   }
   note(

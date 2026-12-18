@@ -1,3 +1,5 @@
+import { plunderPlan } from './plunder.js'
+import { cargoList } from './spoils.js'
 import { stats, previewBattle } from './company.js'
 import { points } from './map.js'
 import { policies, waitLimit, lookout, planLeg, hasRouteChoice } from './march.js'
@@ -14,7 +16,10 @@ function forecast(a, b) {
   if (outcome === 'escape') return '避战可脱离 · 多用一刻'
   const coin = loot ? ` · ${loot > 0 ? '+' : ''}${loot} G` : ''
   const hurt = injury ? ` · 一人伤休 ${injury} 日` : ' · 无伤'
-  return `${stances[stance]} ${strength} 对 ${enemy} · ${outcome === 'win' ? '胜' : '败'}${hurt}${coin}`
+  const win = outcome === 'win'
+  const items = win ? plunderPlan(b, a, a.capacity) : plunderPlan(a, b)
+  const haul = items.length ? (win ? ' · 可夺回' : ' · 被劫') + cargoList(items) : ''
+  return `${stances[stance]} ${strength} 对 ${enemy} · ${outcome === 'win' ? '胜' : '败'}${hurt}${coin}${haul}`
 }
 
 function travelView(w, a, preview) {

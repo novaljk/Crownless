@@ -41,6 +41,9 @@ function state(a) {
   if (a.breakaway) return '避战脱离 · 余一刻'
   if (!stats(a).ready) return '全队养伤 · 原令保留'
   if (a.stall) return '整货 · 余 ' + a.stall + ' 刻'
+  if (a.sorting) return '分货 · 余 ' + a.sorting + ' 刻'
+  if (a.packing) return '下刻加固 ' + a.packing + ' 件'
+  if (a.haul) return (a.kind === 'raider' ? '销赃' : '变卖缴获') + ' · 前往' + towns[a.haul.to].name
   if (a.errand)
     return { deliver: '保供途中', export: '查看余货', return: '运出余货', resell: '余货改卖' }[
       a.errand.phase
@@ -179,6 +182,7 @@ function watchPanel(a, pos) {
   return `<div class="card">
    <div class="sub"><h3>${assigned ? points[pos].name : '近七日货流'}</h3><strong>${status}</strong></div>
    <h2>近七日 ${loads} 趟载货 · ${guarded} 趟有护卫</h2>
+   ${w.tick - w.raids?.[pos]?.tick < 28 ? '<p class="bad">' + time(w.raids[pos].tick) + ' · ' + w.raids[pos].name + '载货途经此处战败。</p>' : ''}
    <p>蓝绿点至少半数有护卫，橙点落单居多，容易引来埋伏。</p>
    ${threats.map((b) => `<p>${b.name}距此一步内 · ${forecast(a, b)}</p>`).join('')}
    <p>优先接敌，每日薪饷 ${a.units.length} G。自由驻守只收战利品和悬赏。</p>
@@ -200,7 +204,23 @@ function forces(a) {
             : ''
   return `<p>在册 ${a.units.length} · 后备 ${reserve} · 现钱 ${a.cash} G<br>${status}${a.kind === 'guard' ? `<br>已领驻守费 ${w.totals.guardPay ?? 0} G · 没收押金 ${w.totals.guardForfeits ?? 0} G` : ''}</p>`
 }
+function packingPanel(a) {
+  const status = a.secured
+    ? '已加固 ' + goods[a.secured.good] + ' × ' + a.secured.count
+    : a.packing
+      ? '等待加固 ' + a.packing + ' 件'
+      : '下批生效'
+  const choice = a.secure === true ? 'always' : a.secure || 'none'
+  return `<div class="sub"><h3>装货方针</h3><strong>${status}</strong></div>
+  <div class="chips">${Object.entries({ none: '直接出发', risk: '遇险加固', always: '每趟加固' })
+    .map(([k, v]) => btn(v, 'secure', k, choice === k ? 'active' : ''))
+    .join('')}</div>
+  <p>跑商和运货时多花一刻，整批免劫。战败仍会损失现钱和时间。${a.secure === 'risk' ? '装货时，短路沿途有近七日载货战败记录，或发现可能拦路且打不过的敌队时加固。' : ''}</p>
+  <p>本团已用 ${w.totals.packed ?? 0} 刻加固 · 被劫 ${w.totals.playerStolen ?? 0} 件 · 夺回 ${w.totals.playerRecovered ?? 0} 件</p>`
+}
 function activePlan(a) {
+  if (a.haul)
+    return `<div class="card"><h3>缴获的${goods[a.haul.good]} × ${a.haul.count}</h3><p>前往${towns[a.haul.to].name}出售，清货后恢复${modes[a.mode]}。改派可自行留货。</p></div>`
   if (a.mode === 'contract' && !a.errand) return seekPanel(a)
   if (a.mode === 'watch' && !a.errand) return watchPanel(a, a.job.to)
   if (a.mode === 'move' || a.mode === 'patrol' || a.mode === 'hunt') {
@@ -265,11 +285,12 @@ function plan(a) {
     ${
       deal
         ? `<h2>${points[deal.from].name} → ${towns[deal.to].name}</h2>
-    <p>${goods[deal.good]} × ${deal.count}　约 ${deal.length} 刻${deal.allowance ? '（含预留 ' + deal.allowance + ' 刻）' : ''}<br>${deal.loaded ? '预计收款 ' + deal.revenue : '进货 ' + deal.cost + '　预计毛利 ' + (deal.revenue - deal.cost)} G · 到站按现价成交</p>
+    <p>${goods[deal.good]} × ${deal.count}　约 ${deal.length + (a.packing ? 1 : 0)} 刻${deal.packing || a.packing ? '（含加固一刻）' : ''}${deal.allowance ? '（含预留 ' + deal.allowance + ' 刻）' : ''}<br>${deal.loaded ? '预计收款 ' + deal.revenue : '进货 ' + deal.cost + '　预计毛利 ' + (deal.revenue - deal.cost)} G · 到站按现价成交</p>
     ${btn('只跑这一趟', 'supply', deal.to + ':' + deal.good, 'wide gold')}`
         : '<p>暂时没有合算的去处。理货每天一班，市场付 5 G。</p>'
     }</div>`
     }
+    ${packingPanel(a)}
     ${offersPanel(a)}
     <p>${a.units.length >= 5 ? (a.reserveDuty ? '自动调动开启，空载且军饷不足三日时回城减员。' : '理货每天最多 5 G。可在队伍页开启自动调动后备。') : a.recovering ? '钱够六天薪饷后恢复原命令。' : '暂停时选好命令，按继续或走一刻。小队不足四日薪饷时可回城理货。'}</p>`
 }
@@ -359,7 +380,7 @@ function nearby(a) {
 function actors(a) {
   const b = w.actors.find((v) => v.id === focus) ?? a
   return (
-    `<h1>路上的旗帜</h1><p>商旅寻找价差，巡卫争班或追赏，敌队会拦截路上的战团。城内安全。</p>` +
+    `<h1>路上的旗帜</h1><p>全境被劫 ${w.totals.stolen ?? 0} 件 · 夺回 ${w.totals.recovered ?? 0} · 销赃 ${w.totals.fenced ?? 0} · 在逃 ${w.actors.filter((o) => o.kind === 'raider').reduce((n, o) => n + load(o), 0)}</p>` +
     w.actors
       .map(
         (
@@ -370,8 +391,16 @@ function actors(a) {
       .join('') +
     `<div class="card"><h2>${b.name}</h2><p>${state(b)} · 载货 ${load(b)}/${b.capacity} · 斥候 ${stats(b).scouts}</p>
     ${forces(b)}${shipment(b)}
+    ${
+      b.kind === 'raider' && load(b)
+        ? `<p>携带 ${goodIds
+            .filter((g) => b.cargo[g])
+            .map((g) => goods[g] + ' × ' + b.cargo[g])
+            .join('、')}。分货最后一刻可接战，城内安全。手动追缴的货物归本团。</p>`
+        : ''
+    }
     ${b.kind === 'raider' ? `<p>若以当前状态接战 · ${forecast(a, b)}</p>` : ''}
-    ${b.id === 'us' ? btn('指挥本团', 'tab', 'plan') : btn('追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
+    ${b.id === 'us' ? btn('指挥本团', 'tab', 'plan') : btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
   )
 }
 function draw() {
@@ -597,6 +626,9 @@ function start() {
         break
       case 'lossOnly':
         command(w, { type: act, value: !p().lossOnly })
+        break
+      case 'secure':
+        command(w, { type: act, value: id === 'risk' ? 'risk' : id === 'always' })
         break
       case 'routing':
       case 'stance':

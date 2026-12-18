@@ -9,6 +9,7 @@
     "patrols": "node patrol-study.js",
     "payroll": "node payroll-study.js",
     "competition": "node competition-study.js",
+    "cargo": "node cargo-study.js",
     "simulate": "node simulate.js"
   }
 }

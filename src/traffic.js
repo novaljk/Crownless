@@ -6,6 +6,7 @@ export function onDuty(a) {
   return (
     !a.recovering &&
     !a.errand &&
+    !a.haul &&
     !a.stall &&
     !a.breakaway &&
     !a.cooldown &&

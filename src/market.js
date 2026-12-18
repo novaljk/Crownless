@@ -52,6 +52,10 @@ export function trade(market, actor, good, side) {
   actor.cash -= count * price
   market.cash += count * price
   cargo[good] += count
+  if (side === 'sell' && actor.secured?.good === good) {
+    if (!cargo[good]) actor.secured = null
+    else actor.secured.count = Math.min(actor.secured.count, cargo[good])
+  }
   stock[good] -= count
   return true
 }
