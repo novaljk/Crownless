@@ -91,6 +91,7 @@ export function render(w, focus, actorId, view) {
       const dx = (id === 'iron-pine-1' ? -32 : 0) + (i - (group.length - 1) / 2) * 32
       chart += `<g role="button" tabindex="0" transform="translate(${x + dx} ${y + dy})" data-act="entity" data-id="${a.id}" aria-label="${a.name}"><title>${a.name} · ${name}</title>
       <path class="rim" d="M-14 -15H14V7L0 17 -14 7Z" fill="${colors[a.kind]}" stroke="#fff2c7" stroke-width="2"/>
+      ${a.shift ? `<rect x="-15" y="-29" width="30" height="15" rx="4" fill="#233836" stroke="#ffde8b"/><text fill="#ffde8b" font-size="12" text-anchor="middle" y="-18">${a.shift.served}/4</text>` : ''}
       <text y="6" font-size="16" font-weight="bold" fill="${a.id === 'us' ? '#352814' : 'white'}" text-anchor="middle">${a.id === 'us' ? '我' : a.name[0]}</text></g>`
     })
   }

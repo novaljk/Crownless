@@ -10,7 +10,9 @@ export function onDuty(a) {
     !a.breakaway &&
     !a.cooldown &&
     stats(a).ready > 0 &&
-    (a.mode === 'patrol' || (a.mode === 'watch' && a.pos === a.job.to))
+    (a.mode === 'patrol' ||
+      (a.mode === 'watch' && a.pos === a.job.to) ||
+      (a.mode === 'contract' && (a.shift?.pos ?? a.bid?.pos) === a.pos))
   )
 }
 

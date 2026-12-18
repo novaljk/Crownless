@@ -1,4 +1,4 @@
-import { contractOffer, bond } from './contracts.js'
+import { contractOffer, bond, rankPosts } from './contracts.js'
 import { recentAccounts } from './accounts.js'
 import { autoRecallCost } from './roster.js'
 import { trafficAt, onDuty } from './traffic.js'
@@ -48,6 +48,8 @@ function state(a) {
   if (a.pending) return '准备交易或招募'
   if (a.recovering) return '补充军饷'
   if (a.mode === 'watch') return '驻守路点'
+  if (a.kind === 'guard' && a.shift) return '履行守路委托'
+  if (a.kind === 'guard' && a.bid) return '前往接班'
   if (a.mode === 'move') return '前往' + points[a.goal].name
   if (a.mode === 'escort') return '护送' + w.actors.find((b) => b.id === a.job.id).name
   if (a.mode === 'hunt') return '追踪' + w.actors.find((b) => b.id === a.job.id).name
@@ -73,9 +75,9 @@ function rulePanel(a) {
   const reserved = rule
     ? `${towns[rule.to].name} · ${goods[rule.good]} ≤ ${rule.limit} 份${rule.backhaul ? ' · 顺带余货' : ''}`
     : '未设保供命令'
-  const inactive = !['work', 'trade', 'patrol', 'watch', 'escort'].includes(a.mode)
+  const inactive = !['work', 'trade', 'patrol', 'watch', 'contract', 'escort'].includes(a.mode)
   return `<div class="sub"><h1>保供</h1><strong>${a.errand ? '正在执行' : !rule ? '未启用' : inactive ? '待命' : '监看中'}</strong></div>
-    <p>${reserved}${rule && inactive ? '。选择跑商、护商、巡路、驻守或谋生后生效。' : ''}</p>
+    <p>${reserved}${rule && inactive ? '。选择跑商、护商、巡路、驻守、寻约或谋生后生效。' : ''}</p>
     <div class="grid">
       <label>送到<select id="ruleTown">${options(
         Object.entries(towns).map(([id, t]) => [id, t.name]),
@@ -99,23 +101,40 @@ function rulePanel(a) {
     <span class="muted">累计保供 ${w.totals.supplied ?? 0} 份 · 护卫费 ${w.totals.fees ?? 0} G</span>`
 }
 function offersPanel(a) {
-  const list = Object.keys(points)
-    .map((pos) => ({ pos, offer: contractOffer(w, a, pos) }))
-    .filter(({ offer }) => offer?.terms && !offer.reason)
-    .sort((x, y) => y.offer.terms.pay - x.offer.terms.pay || y.offer.trips - x.offer.trips)
+  const list = rankPosts(w, a)
   if (!list.length) return ''
-  return `<h3>可接守路委托 · 每班四刻</h3>${list
+  return `<h3>守路委托 · 到岗时复核</h3>${list
     .slice(0, 3)
     .map(
-      ({ pos, offer }) =>
-        `<div class="row"><span>${points[pos].name}<br>近七日商运 ${offer.trips} 趟</span>${btn(offer.terms.pay + ' G / 班', 'loc', pos)}</div>`,
+      ({ pos, offer, steps, incoming }) =>
+        `<div class="row"><span>${points[pos].name}<br>${steps} 步 · 预计能遇 ${incoming} 支商队${offer.holder ? ' · 待交班' : ''}</span>${btn(offer.terms.pay + ' G / 班', 'loc', pos)}</div>`,
     )
     .join('')}`
+}
+function seekPanel(a) {
+  const shift = a.shift
+  const best = rankPosts(w, a)[0]
+  const pos = shift?.pos ?? best?.pos
+  const next = shift
+    ? shiftPanel(a, pos, true)
+    : a.recovering
+      ? '<p>补足军饷后再寻约。</p>'
+      : best
+        ? `<div class="sub"><h3>下个目标</h3>${btn('查看路点', 'loc', pos)}</div>
+      <h2>${points[pos].name}</h2>
+      <p>${best.steps} 步 · 每班 ${best.offer.terms.pay} G · 预计能遇 ${best.incoming} 支商队${best.offer.holder ? '。等对方交班，到岗再争取。' : '。到岗再查价格与人手。'}</p>`
+        : '<h3>暂无合适委托，先回城理货</h3>'
+  return `<div class="card">
+    <div class="chips">${btn('按每刻报酬', 'coverGaps', 'rate', a.coverGaps ? '' : 'active')}${btn('优先补防', 'coverGaps', 'gaps', a.coverGaps ? 'active' : '')}</div>
+    <p>${a.coverGaps ? '按商队当前买家估算，优先去能赶上更多载货商车的路点。' : '班费除以四刻值守和赶路总耗时，选平均报酬最高的一处。'}${shift ? '改方针从下一班生效。' : '接班押 3 G，一路一班，高档优先，同档轮换。'}</p>
+    ${next}
+    <p>全程争班 ${w.totals.contests ?? 0} 次 · 本团争得 ${w.totals.wonContests ?? 0} 次${shift ? '' : ' · 已领 ' + (w.totals.contractPay ?? 0) + ' G'}</p>
+    </div>`
 }
 function shiftPanel(a, pos, assigned) {
   const { trips, source, terms, next, reason } = contractOffer(w, a, pos)
   const shift = a.shift?.pos === pos ? a.shift : null
-  const automatic = assigned && a.job.contract
+  const automatic = assigned && (a.mode === 'contract' || a.job.contract)
   const quote =
     reason ||
     `${towns[source].name}出价 ${terms.pay} G / 班 · ${terms.ready} 人可战，战力 ${terms.power}`
@@ -126,7 +145,7 @@ function shiftPanel(a, pos, assigned) {
    <p>还剩 ${shift.through - w.tick} 刻，须有 ${shift.ready} 人可战、战力 ${shift.power}。押金 ${bond} G 已交。</p>`
        : `<p class="${reason ? 'muted' : 'good'}">${quote}。${next ? `可战 ${next.ready} 人且战力 ${next.power} 可争取 ${next.pay} G。` : ''}</p>`
    }
-   <p>到岗后自动接班。交 ${bond} G 押金，六刻内守足四刻领钱退押。败退、避战、离岗或超时没收押金。无单时照常驻守。</p>
+   <p>一路一班，高档优先，同档轮换。交 ${bond} G 押金，六刻内守足四刻领钱退押。败退、避战、离岗或超时没收押金。${a.mode === 'contract' && assigned ? '无单时回城理货。' : '无单时照常驻守。'}</p>
    <div class="grid">
      ${assigned ? btn(shift ? '弃押撤岗' : '结束驻守', 'mode', 'rest') : btn('自由驻守', 'watch', pos)}
      ${automatic ? btn(shift ? '本班后停接' : '停止接班', 'renew', pos) : btn('驻守并接班', 'contract', pos, 'gold')}
@@ -135,7 +154,8 @@ function shiftPanel(a, pos, assigned) {
 }
 function watchPanel(a, pos) {
   const { loads, guarded } = trafficAt(w, pos)
-  const assigned = a.mode === 'watch' && a.job.to === pos
+  const assigned =
+    (a.mode === 'watch' && a.job.to === pos) || (a.mode === 'contract' && a.shift?.pos === pos)
   const threats = w.actors.filter(
     (b) =>
       b.kind === 'raider' &&
@@ -167,16 +187,21 @@ function watchPanel(a, pos) {
 function forces(a) {
   if (!['raider', 'guard'].includes(a.kind)) return ''
   const reserve = a.reserves?.length ?? 0
-  const status = a.recovering
-    ? '回城理货，召齐人手并备足五日薪饷再出发。'
-    : a.intent
-      ? `上刻盯上${w.actors.find((b) => b.id === a.intent.id)?.name}。${a.intent.reason}`
-      : a.ambush
-        ? `上刻选择在${points[a.ambush].name}设伏。`
-        : ''
-  return `<p>在册 ${a.units.length} · 后备 ${reserve} · 现钱 ${a.cash} G<br>${status}</p>`
+  const status = a.shift
+    ? `${points[a.shift.pos].name}，班费 ${a.shift.pay} G，已守 ${a.shift.served}/4 刻。`
+    : a.bid
+      ? `上刻选择${points[a.bid.pos].name}。${a.bid.reason}`
+      : a.recovering
+        ? '回城理货，召齐人手并备足五日薪饷再出发。'
+        : a.intent
+          ? `上刻盯上${w.actors.find((b) => b.id === a.intent.id)?.name}。${a.intent.reason}`
+          : a.ambush
+            ? `上刻选择在${points[a.ambush].name}设伏。`
+            : ''
+  return `<p>在册 ${a.units.length} · 后备 ${reserve} · 现钱 ${a.cash} G<br>${status}${a.kind === 'guard' ? `<br>已领驻守费 ${w.totals.guardPay ?? 0} G · 没收押金 ${w.totals.guardForfeits ?? 0} G` : ''}</p>`
 }
 function activePlan(a) {
+  if (a.mode === 'contract' && !a.errand) return seekPanel(a)
   if (a.mode === 'watch' && !a.errand) return watchPanel(a, a.job.to)
   if (a.mode === 'move' || a.mode === 'patrol' || a.mode === 'hunt') {
     const t = w.totals
@@ -230,6 +255,7 @@ function plan(a) {
   return `<div class="sub"><h1>${state(a)}</h1>${btn('定位本团', 'entity', 'us')}</div>
     <p>点城镇看行情，点旗帜追踪或护送，点路上圆点查货流和驻守。${a.shift ? `现在改派会损失 ${bond} G 押金。` : ''}</p>
     <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
+    ${btn(modes.contract, 'mode', 'contract', a.mode === 'contract' ? 'wide active' : 'wide', a.mode === 'contract')}
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
       .join('')}</div><p>${stance[a.stance]}</p>
@@ -333,7 +359,7 @@ function nearby(a) {
 function actors(a) {
   const b = w.actors.find((v) => v.id === focus) ?? a
   return (
-    `<h1>路上的旗帜</h1><p>商旅寻找价差，巡卫追讨悬赏，敌队会拦截路上的战团。城内安全。</p>` +
+    `<h1>路上的旗帜</h1><p>商旅寻找价差，巡卫争班或追赏，敌队会拦截路上的战团。城内安全。</p>` +
     w.actors
       .map(
         (
@@ -549,6 +575,9 @@ function start() {
         selected = id
         following = false
         tab = 'market'
+        break
+      case 'coverGaps':
+        command(w, { type: act, value: id === 'gaps' })
         break
       case 'contract':
         if (command(w, { type: 'watch', to: id, contract: true })) {

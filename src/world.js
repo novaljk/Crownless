@@ -1,7 +1,8 @@
 import { raidTarget } from './raids.js'
 import { closeAccounts } from './accounts.js'
 import { standDown, recall, autoRecallCost } from './roster.js'
-import { startShift, serveShift, staffed, cancelShift } from './contracts.js'
+import { awardShifts, serveShift, staffed, cancelShift, rankPosts } from './contracts.js'
+import { guardPost } from './guard.js'
 import { payrollResponse, muster, readyToReturn } from './muster.js'
 import { ambushPoint, recordTraffic, onDuty } from './traffic.js'
 import { towns, points, advance } from './map.js'
@@ -20,6 +21,7 @@ export const modes = {
   trade: '自主跑商',
   patrol: '巡路讨赏',
   watch: '驻守路点',
+  contract: '自动寻约',
   work: '当地谋生',
   move: '前往目的地',
   supply: '运送缺货',
@@ -64,6 +66,10 @@ export function createWorld() {
       playerWins: 0,
       fees: 0,
       contractPay: 0,
+      guardPay: 0,
+      guardForfeits: 0,
+      contests: 0,
+      wonContests: 0,
       forfeits: 0,
       blocks: 0,
       delays: 0,
@@ -87,6 +93,16 @@ export function command(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'coverGaps' && typeof cmd.value === 'boolean') {
+    a.coverGaps = cmd.value
+    return true
+  }
+  if (type === 'renew' && a.mode === 'contract' && a.shift && cmd.value === false) {
+    a.mode = 'watch'
+    a.job = { to: a.shift.pos, contract: false }
+    a.bid = null
+    return true
+  }
   if (type === 'renew' && a.mode === 'watch' && typeof cmd.value === 'boolean') {
     a.job.contract = cmd.value
     return true
@@ -151,8 +167,13 @@ export function command(w, cmd) {
     delete a.pending
     a.mode = type
   }
-  if (a.shift && !(type === 'watch' && cmd.contract === true && a.shift.pos === to))
+  if (
+    a.shift &&
+    type !== 'contract' &&
+    !(type === 'watch' && cmd.contract === true && a.shift.pos === to)
+  )
     cancelShift(w, a, note)
+  a.bid = null
   a.leg = null
   a.errand = null
   if (type !== 'trade') a.freight = null
@@ -193,7 +214,7 @@ function manageRoster(w, a) {
   if (
     !a.reserveDuty ||
     a.kind !== 'player' ||
-    !['work', 'trade', 'watch', 'patrol', 'escort'].includes(a.mode) ||
+    !['work', 'trade', 'watch', 'contract', 'patrol', 'escort'].includes(a.mode) ||
     a.shift ||
     sum(a.cargo)
   )
@@ -213,7 +234,7 @@ function manageRoster(w, a) {
   // Return only with a buffer for travel and several bad trading days.
   if (a.cash < autoRecallCost(a)) return false
   if (!towns[a.pos]) {
-    if (a.mode === 'watch') {
+    if (a.mode === 'watch' || a.mode === 'contract') {
       const to = nearest(a.pos, locations)
       const nights = Math.floor((w.tick - 1 + distance[a.pos][to]) / 4) - Math.floor((w.tick - 1) / 4)
       if (a.cash >= autoRecallCost(a) + n * nights) return { goal: to }
@@ -229,6 +250,8 @@ function manageRoster(w, a) {
 }
 
 function plan(w, a) {
+  a.bid = null
+  if (a.shift) return a.shift.pos
   if (a.pending) {
     const { type, good, role } = a.pending
     const before = a.cash
@@ -264,7 +287,8 @@ function plan(w, a) {
     }
   } else if (
     !a.shift &&
-    (['watch', 'patrol', 'trade', 'escort'].includes(a.mode) || (a.mode === 'work' && a.recovering))
+    (['watch', 'contract', 'patrol', 'trade', 'escort'].includes(a.mode) ||
+      (a.mode === 'work' && a.recovering))
   ) {
     const wage = a.units.length
     if (a.cash >= wage * 6 || (a.mode === 'trade' && sum(a.cargo))) a.recovering = false
@@ -274,11 +298,24 @@ function plan(w, a) {
   considerSupply(w, a, note)
   if (a.mode === 'trade' || a.mode === 'supply' || a.errand) return marketTurn(w, a, note, work)
   if (a.mode === 'watch') return a.job.to
+  if (a.mode === 'contract') {
+    const best = rankPosts(w, a, w.tick)[0]
+    if (!best) return work(w, a)
+    a.bid = {
+      pos: best.pos,
+      reason: '每班 ' + best.offer.terms.pay + ' G，预计能遇 ' + best.incoming + ' 支商队。',
+    }
+    return best.pos
+  }
   if (a.mode === 'work') return work(w, a)
   if (a.mode === 'move') return a.goal
   if (a.mode === 'hunt') return byId(w, a.job.id)?.pos
   if (a.mode === 'escort') return byId(w, a.job.id).pos
   if (a.mode === 'rest') return null
+  if (a.kind === 'guard' && a.mode === 'patrol' && w.guardContracts !== false) {
+    a.bid = guardPost(w, a)
+    if (a.bid) return a.bid.pos
+  }
   const raiding = a.kind === 'raider'
   const view = 3 + stats(a).scouts
   if (raiding) {
@@ -371,6 +408,10 @@ export function tick(w) {
   for (const key of [
     'fees',
     'contractPay',
+    'guardPay',
+    'guardForfeits',
+    'contests',
+    'wonContests',
     'forfeits',
     'blocks',
     'delays',
@@ -466,10 +507,10 @@ export function tick(w) {
   }
 
   const player = byId(w, 'us')
-  if (player?.job?.contract && !waiting.has(player.id) && goals.us === player.pos)
-    startShift(w, player, note)
-  const present = player && staffed(player) && !waiting.has(player.id)
-  const failures = w.totals.losses + w.totals.escapes
+  awardShifts(w, goals, waiting, note)
+  const shifts = w.actors.filter((a) => a.shift)
+  const present = new Set(shifts.filter((a) => staffed(a) && !waiting.has(a.id)))
+  const failed = new Set()
   const contacts = advance(w.actors, goals)
   recordTraffic(w, starts, escorts)
   const enemyPairs = []
@@ -485,7 +526,7 @@ export function tick(w) {
   // once, including the case where the escort slips away without fighting.
   const paired = new Set([...escorts.values()].map((e) => e.a.id))
   const priority = (a) =>
-    escorts.get(a.id)?.eligible ? 3 : onDuty(a) ? (a.mode === 'watch' ? 2 : 1) : 0
+    escorts.get(a.id)?.eligible ? 4 : present.has(a) ? 3 : onDuty(a) ? (a.mode === 'watch' ? 2 : 1) : 0
   enemyPairs.sort(([a], [b]) => priority(b) - priority(a))
   for (const [ally, enemy] of enemyPairs) {
     if (paired.has(ally.id) || enemy.cooldown) continue
@@ -504,9 +545,10 @@ export function tick(w) {
       }
     }
     if (e) e.eligible = false
-    encounter(w, ally, enemy)
+    const result = encounter(w, ally, enemy)
+    if (ally.shift && (result?.winner === enemy.id || ally.breakaway)) failed.add(ally)
   }
-  if (player?.shift) serveShift(w, player, present, w.totals.losses + w.totals.escapes > failures, note)
+  for (const a of shifts) serveShift(w, a, present.has(a), failed.has(a), note)
   for (const { a, m, start, eligible } of escorts.values()) {
     if (!eligible || m.pos === start || m.pos !== a.pos || !sum(m.cargo) || m.cash < m.units.length + 2)
       continue
@@ -532,6 +574,7 @@ export function tick(w) {
       const withdrawn = payrollResponse(a, paid)
       if (withdrawn) note(w, a.name + '连续两夜欠饷，' + withdrawn.name + '转入后备。', a)
       if (
+        !a.shift &&
         (a.kind === 'guard' || a.kind === 'raider') &&
         (a.reserves.length || a.cash < a.units.length)
       ) {
