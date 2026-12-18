@@ -21,7 +21,7 @@ import { towns, points, advance } from './map.js'
 import { createMarkets, goods, quote, trade, produce } from './market.js'
 import { createCompany, stats, recruit, roles, battle, upkeep } from './company.js'
 
-import { distance, marketTurn, configureSupply, considerSupply } from './freight.js'
+import { distance, marketTurn, configureSupply, considerSupply, sendAid } from './freight.js'
 import { policies, hasRouteChoice, travelStep } from './march.js'
 export { proposal, requests } from './freight.js'
 const locations = Object.keys(towns)
@@ -126,6 +126,7 @@ export function createWorld() {
       blocks: 0,
       delays: 0,
       supplied: 0,
+      supplyTicks: 0,
       detours: 0,
       waits: 0,
       losses: 0,
@@ -208,6 +209,7 @@ export function command(w, cmd) {
     return true
   }
   if (type === 'reserve') return configureSupply(w, a, cmd)
+  if (type === 'aid') return sendAid(w, a, cmd, note)
   if (type === 'lossOnly' && typeof cmd.value === 'boolean') {
     a.lossOnly = cmd.value
     return true
@@ -672,6 +674,7 @@ export function tick(w) {
     'blocks',
     'delays',
     'supplied',
+    'supplyTicks',
     'detours',
     'waits',
     'losses',
@@ -761,6 +764,7 @@ export function tick(w) {
     goals[a.id] = waiting.has(a.id) ? null : (plan(w, a, relief) ?? null)
     if (!waiting.has(a.id)) a.goal = goals[a.id]
   }
+  if (onErrand.has('us') || player?.errand) w.totals.supplyTicks++
   // Resolve the leg after every company has planned. Keep a.goal as the destination.
   for (const a of w.actors) {
     if (waiting.has(a.id)) continue

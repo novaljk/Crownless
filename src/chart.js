@@ -65,7 +65,20 @@ export function render(w, focus, actorId, view) {
   const pathLine = (ids, color, dashes = '') =>
     `<polyline pointer-events="none" points="${ids.map((id) => points[id].x + ',' + points[id].y).join(' ')}" fill="none" stroke="${color}" stroke-width="5" stroke-dasharray="${dashes}"/>`
   const target = player.goal ?? player.freight?.to
-  if (player.id === 'us' && view.leg) {
+  if (view.dispatch) {
+    const { from, to } = view.dispatch
+    const collecting = player.pos !== from
+    const firstLeg = view.leg?.path ?? []
+    const delivery = collecting ? route(from, to) : firstLeg
+    chart += `<g pointer-events="none" data-delivery="${to}">`
+    if (delivery.length) chart += pathLine([from, ...delivery], '#096d62')
+    if (collecting && firstLeg.length) chart += pathLine([player.pos, ...firstLeg], '#a55e0c', '8 6')
+    for (const id of [from, to]) {
+      const p = points[id]
+      chart += `<circle cx="${p.x}" cy="${p.y}" r="23" stroke="${id === to ? '#096d62' : '#a55e0c'}" stroke-width="4" fill="none"/>`
+    }
+    chart += '</g>'
+  } else if (player.id === 'us' && view.leg) {
     const { path, direct, action } = view.leg
     if (action !== 'direct') chart += pathLine([player.pos, ...direct], '#aa5637', '6 6')
     if (path.length)

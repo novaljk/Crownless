@@ -1,201 +1,26 @@
-import { towns, points, route } from './map.js'
+import { towns } from './map.js'
 import { goods, quote, trade } from './market.js'
-import { delayEstimate, lookout } from './march.js'
-import { acceptShipment, available, ownerId } from './depot.js'
+import { acceptShipment } from './depot.js'
+import { offer, proposal, rememberBuyers } from './offers.js'
+import { rankNeeds, assessNeed } from './dispatch.js'
+import { forecastNeeds } from './demand.js'
+export { distance, proposal, requests } from './offers.js'
 
 const locations = Object.keys(towns)
-const kinds = Object.keys(goods)
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0)
-export const distance = Object.fromEntries(
-  Object.keys(points).map((p) => [
-    p,
-    Object.fromEntries(Object.keys(points).map((q) => [q, route(p, q).length])),
-  ]),
-)
-// A notice describes current demand. No seller can reserve the same funds twice.
-export function requests(w) {
-  const out = []
-  for (const to of locations) {
-    const m = w.markets[to]
-    for (const good of kinds) {
-      const gap = m.target[good] - m.stock[good]
-      const price = quote(m, good).sell
-      if (gap > 0 && m.cash >= price) out.push({ to, good, gap, price, urgency: gap / m.target[good] })
-    }
-  }
-  return out.sort((a, b) => b.urgency - a.urgency || b.gap - a.gap)
-}
-
-function depotBids(w, a, job, loaded) {
-  if (!w.rivals && !w.depots) return null
-  if (a.kind !== 'merchant' && a.kind !== 'player') return null
-  // Public resupply jobs must reach the market. Only discretionary shipments
-  // compete for warehouse bids. A standing order cannot pay its own owner.
-  if (a.errand || (job && job !== a.freight && !job.privateSale)) return null
-  const table = {}
-  const add = (to, d) => {
-    const q = available(d)
-    if (!q || ownerId(d) === a.id) return
-    if (loaded && a.freight?.good === d.good && d.bid <= (a.freight.unitCost ?? 0)) return
-    const book = (table[to] ??= {})
-    const slots = (book[d.good] ??= [])
-    for (let i = 0; i < q; i++) slots.push(d)
-  }
-  if (a.kind === 'merchant') for (const [to, d] of Object.entries(w.depots ?? {})) add(to, d)
-  for (const d of Object.values(w.rivals ?? {})) add(d.to, d)
-  for (const book of Object.values(table))
-    for (const slots of Object.values(book)) {
-      slots.sort(
-        (x, y) =>
-          y.bid - x.bid ||
-          (x.lastReceipt ?? -1) - (y.lastReceipt ?? -1) ||
-          (ownerId(x) < ownerId(y) ? -1 : ownerId(x) > ownerId(y) ? 1 : 0),
-      )
-    }
-  return table
-}
-
-function orderReduced(w, f) {
-  if (!f.depot) return false
-  const orders = f.allocations ?? { us: 1 }
-  return Object.entries(orders).some(([id, n]) => {
-    const d = id === 'us' ? w.depots?.[f.to] : w.rivals?.[id]
-    return (
-      !d ||
-      (d.to && d.to !== f.to) ||
-      d.good !== f.good ||
-      d.bid < (f.bids?.[id] ?? f.bid) ||
-      available(d) < n
+export const returnDays = [1, 3, 7]
+export function configureSupply(w, a, { to, good, limit, backhaul = false, policy, gap = 1 }) {
+  if (policy === 'needs') {
+    if (
+      (good !== 'all' && (typeof good !== 'string' || !Object.hasOwn(goods, good))) ||
+      backhaul !== false ||
+      !returnDays.includes(gap)
     )
-  })
-}
-
-function rememberBuyers(w, a, deal) {
-  const f = a.freight
-  if (f.to !== deal.to) f.to = deal.to
-  if (!deal.depot) {
-    delete f.depot
-    delete f.bid
-    delete f.allocations
-    delete f.bids
-    return
+      return false
+    a.reserve = { policy, good, gap }
+    return true
   }
-  f.depot = true
-  f.allocations = deal.allocations
-  f.bids = {}
-  for (const id of Object.keys(f.allocations))
-    f.bids[id] = (id === 'us' ? w.depots[f.to] : w.rivals[id]).bid
-  f.bid = Object.values(f.bids)[0]
-}
-
-// Quote marginal units on scratch stock. No income until an actual buyer accepts.
-function offer(w, a, job, project = true) {
-  const extra = delayEstimate(w, a, project)
-  const loaded = sum(a.cargo) > 0
-  const books = depotBids(w, a, job, loaded)
-  // Estimate only what can be seen at the loading town. Recheck upon arrival.
-  const danger = !loaded && a.secure === 'risk' ? lookout(w, a, project).lossHazards : []
-  let best = null
-  for (const good of job?.good ? [job.good] : kinds) {
-    if (loaded && !a.cargo[good]) continue
-    for (const from of loaded ? [a.pos] : job?.from ? [job.from] : locations) {
-      const seller = w.markets[from]
-      if (!loaded && seller.stock[good] <= seller.target[good]) continue
-      const available = loaded
-        ? a.cargo[good]
-        : Math.min(a.capacity, seller.stock[good] - seller.target[good])
-      for (const to of job?.to ? [job.to] : locations) {
-        if (!loaded && to === from) continue
-        const buyer = w.markets[to]
-        const slots = books?.[to]?.[good]
-        const volume = slots?.length ?? 0
-        const gap = Math.max(0, buyer.target[good] - buyer.stock[good])
-        const n = Math.min(gap + volume, available)
-        if (n <= 0) continue
-        const allowance = extra(a.pos === from ? to : from)
-        const unsafe =
-          !loaded &&
-          a.secure === 'risk' &&
-          a.pos === from &&
-          route(from, to).some(
-            (p) => danger.includes(p) || w.tick + Number(project) - w.raids?.[p]?.tick <= 28,
-          )
-        const packing = !loaded && (a.secure === true || unsafe) ? 1 : 0
-        const length =
-          distance[a.pos][from] + distance[from][to] + (loaded ? 1 : 2) + allowance + packing
-        let depotCount = 0,
-          privateRevenue = 0,
-          cost = 0,
-          revenue = 0
-        for (let i = 0; i < n; i++) {
-          const ask = loaded
-            ? 0
-            : quote({ target: seller.target, stock: { [good]: seller.stock[good] - i } }, good).buy
-          // All buyers are in the same town. The public bid falls after
-          // each unit. Ties go to the market, and neither buyer may overdraw.
-          const publicCount = i - depotCount
-          const publicBid =
-            publicCount < gap
-              ? quote({ target: buyer.target, stock: { [good]: buyer.stock[good] + publicCount } }, good)
-                  .sell
-              : 0
-          const publicSpent = revenue - privateRevenue
-          const local = publicSpent + publicBid <= buyer.cash ? publicBid : 0
-          const useDepot = depotCount < volume && slots[depotCount].bid > local
-          const bid = useDepot ? slots[depotCount].bid : local
-          if (bid <= ask || (!loaded && cost + ask + Math.ceil(length / 4) * a.units.length > a.cash))
-            break
-          if (useDepot) {
-            depotCount++
-            privateRevenue += bid
-          }
-          cost += ask
-          revenue += bid
-          const score = (revenue - cost) / length
-          if (!best || score > best.score) {
-            const allocations = {}
-            for (let j = 0; j < depotCount; j++) {
-              const id = ownerId(slots[j])
-              allocations[id] = (allocations[id] ?? 0) + 1
-            }
-            best = {
-              from,
-              to,
-              good,
-              count: i + 1,
-              score,
-              cost,
-              revenue,
-              loaded,
-              length,
-              allowance,
-              packing,
-              ...(depotCount ? { depot: true, depotCount, allocations } : {}),
-            }
-          }
-        }
-      }
-    }
-  }
-  return best
-}
-
-export function proposal(w, a, job = null, project = true) {
-  if (job) return offer(w, a, job, project)
-  if (a.errand?.phase === 'deliver') return offer(w, a, a.errand, project)
-  if (a.errand?.phase === 'export') return offer(w, a, { from: a.pos }, project)
-  // A spot quote at a passing town must not silently change the buyer.
-  if (a.freight && a.cargo[a.freight.good]) {
-    // A cut to the advertised bid releases the merchant to compare all
-    // buyers. A player cannot lure a full caravan and force a 1 G sale.
-    const cut = orderReduced(w, a.freight)
-    const promised = !cut && offer(w, a, a.freight, project)
-    if (promised) return promised
-  }
-  return offer(w, a, null, project)
-}
-
-export function configureSupply(w, a, { to, good, limit, backhaul = false }) {
+  if (policy !== undefined) return false
   if (limit === null) {
     a.reserve = null
     return true
@@ -212,22 +37,70 @@ export function configureSupply(w, a, { to, good, limit, backhaul = false }) {
   return true
 }
 
+export function supplyBlock(w, a, at = w.tick + 1, manual = false) {
+  if (a.errand) return '本趟已出发，新条件下趟生效'
+  if (a.shift) return '先履行守路委托'
+  if (a.pending) return '先执行本次指令'
+  if (a.breakaway) return '先脱离追兵'
+  if (a.tending) return '先完成休养'
+  if (
+    !(manual && a.mode === 'rest') &&
+    !['trade', 'patrol', 'watch', 'contract', 'escort', 'work'].includes(a.mode)
+  )
+    return '选好持续命令后才会出发'
+  if (a.stall) return '先完成战后整货'
+  if (!a.units.some((u) => !u.wounded)) return '无人可出勤'
+  if (sum(a.cargo)) return '先清空现有货舱'
+  const wage = a.units.length
+  if (a.reserveDuty && wage >= 5 && a.cash < wage * 3) return '先回城调动后备'
+  if (a.mode !== 'work' && wage < 5 && a.cash < wage * (a.recovering ? 6 : 4)) return '先补足薪饷'
+  if (!towns[a.pos]) return '到下一座聚落时再查'
+  if (!manual && at < a.reserveAfter) return `距下次自动保供还有 ${a.reserveAfter - at} 刻`
+  return ''
+}
+
+function beginAid(w, a, row, note, gap = 1) {
+  const { to, good, deal, saved } = row
+  a.errand = { policy: 'needs', to, good, from: deal.from, phase: 'deliver', started: w.tick, gap }
+  a.goal = null
+  a.leg = null
+  delete a.quarry
+  delete a.relief
+  note(
+    w,
+    `${towns[to].name}七夜内预计缺${goods[good]} ${row.missed} 份，去${towns[deal.from].name}取货，预计能补 ${saved} 份。`,
+    a,
+  )
+}
+
+// A manual diversion may start from rest. The primary order and any
+// standing supply policy stay intact until the player replaces them.
+export function sendAid(w, a, { to, good, from }, note) {
+  if (supplyBlock(w, a, w.tick + 1, true)) return false
+  const row = rankNeeds(w, a, good).find(
+    (r) => !r.reason && r.to === to && r.good === good && r.deal.from === from,
+  )
+  if (!row) return false
+  beginAid(w, a, row, note, a.reserve?.gap)
+  return true
+}
+
+function stillNeeded(w, a, job, deal) {
+  const need = forecastNeeds(w, w.tick).find((r) => r.to === job.to && r.good === job.good)
+  return need && !assessNeed(need, deal, w.tick, a).reason
+}
 // The panel asks about the next turn. The planner calls the same check
 // inside the current turn, after higher-priority bids have been resolved.
 export function supplyCheck(w, a, rule = a.reserve, at = w.tick + 1) {
   if (!rule) return { reason: '未设置' }
-  if (a.errand) return { reason: '本趟已出发，新条件下趟生效' }
-  if (!['trade', 'patrol', 'watch', 'contract', 'escort', 'work'].includes(a.mode))
-    return { reason: '选好持续命令后才会出发' }
-  if (a.stall) return { reason: '先完成战后整货' }
-  if (!a.units.some((u) => !u.wounded)) return { reason: '无人可出勤' }
-  if (sum(a.cargo)) return { reason: '先清空现有货舱' }
-  const wage = a.units.length
-  if (a.reserveDuty && wage >= 5 && a.cash < wage * 3) return { reason: '先回城调动后备' }
-  if (a.mode !== 'work' && wage < 5 && a.cash < wage * (a.recovering ? 6 : 4))
-    return { reason: '先补足薪饷' }
-  if (!towns[a.pos]) return { reason: '到下一座聚落时再查' }
-  if (at < a.reserveAfter) return { reason: `原命令还要执行 ${a.reserveAfter - at} 刻` }
+  const reason = supplyBlock(w, a, at)
+  if (reason) return { reason }
+  if (rule.policy === 'needs') {
+    const rows = rankNeeds(w, a, rule.good, at)
+    const row = rows.find((r) => !r.reason)
+    if (row) return { deal: row.deal, row }
+    return { reason: rows.find((r) => r.kind === 'resident')?.reason ?? '未来七夜没有对应的居民缺口' }
+  }
   const { to, good, limit } = rule
   if (w.markets[to].stock[good] > limit) return { reason: '库存高于下限' }
   if (w.markets[to].cash < quote(w.markets[to], good).sell) return { reason: '买家付不起一份货款' }
@@ -241,8 +114,9 @@ export function supplyCheck(w, a, rule = a.reserve, at = w.tick + 1) {
 
 export function considerSupply(w, a, note) {
   if (!a.reserve) return
-  const { deal } = supplyCheck(w, a, a.reserve, w.tick)
+  const { deal, row } = supplyCheck(w, a, a.reserve, w.tick)
   if (!deal) return
+  if (row) return beginAid(w, a, row, note, a.reserve.gap)
   const { to, good } = a.reserve
   a.errand = { ...a.reserve, from: deal.from, phase: 'deliver' }
   note(
@@ -250,6 +124,12 @@ export function considerSupply(w, a, note) {
     `${towns[to].name}只剩 ${w.markets[to].stock[good]} 份${goods[good]}，转去${towns[deal.from].name}取货。`,
     a,
   )
+}
+
+// Keep the interval chosen at departure, including after the last crate is stolen.
+export function endErrand(w, a) {
+  a.reserveAfter = Math.max(a.reserveAfter ?? 0, w.tick + 4 * (a.errand.gap ?? 1) + 1)
+  a.errand = null
 }
 
 function finish(w, a, note) {
@@ -262,8 +142,7 @@ function finish(w, a, note) {
       a.errand.phase = 'resell'
       note(w, '买家没收完，先给余货另找销路。', a)
     } else {
-      a.errand = null
-      a.reserveAfter = w.tick + 5
+      endErrand(w, a)
       note(w, '保供行程结束，下一刻恢复原命令。', a)
     }
   }
@@ -296,7 +175,11 @@ export function marketTurn(w, a, note, work) {
   const job = a.mode === 'supply' ? a.job : a.errand?.phase === 'deliver' ? a.errand : null
   // Check price and physical stock again after travel. Never book a predicted receipt.
   let deal = proposal(w, a, job, false)
-  if (job && a.errand && !sum(a.cargo) && w.markets[job.to].stock[job.good] > job.limit) deal = null
+  if (job && a.errand && !sum(a.cargo)) {
+    if (job.policy === 'needs') {
+      if (deal && job.started !== w.tick && !stillNeeded(w, a, job, deal)) deal = null
+    } else if (w.markets[job.to].stock[job.good] > job.limit) deal = null
+  }
   if (!deal) {
     if (a.errand?.phase === 'export') {
       finish(w, a, note)

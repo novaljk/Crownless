@@ -15,6 +15,8 @@ import { createClock, configure, sync } from './clock.js'
 import { forecast, travelView, roadPanel, stances } from './road-view.js'
 import { tacticPanel, ground } from './kit-view.js'
 import { lastRetreat, flankPanel, flankForecast } from './pursuit-view.js'
+import { rankNeeds } from './dispatch.js'
+import { supplyHeader, supplyFooter, marketNeeds, needsPanel } from './need-view.js'
 import { supplyCheck } from './freight.js'
 import { depotPanel } from './depot-view.js'
 
@@ -38,6 +40,7 @@ let w,
   tab = 'plan',
   personal = false,
   following = true
+const aid = { global: true, good: 'all', gap: 1, expanded: false }
 let ruleTown = 'iron',
   ruleGood = 'grain',
   ruleLimit = 2,
@@ -94,7 +97,10 @@ function shipment(a) {
   }
   return `<p>${towns[f.from].name} → ${towns[f.to].name} · ${goods[f.good]} × ${a.cargo[f.good]}<br>目的地尚缺 ${Math.max(0, m.target[f.good] - m.stock[f.good])} 份，尚未锁价。</p>`
 }
-function rulePanel(a) {
+function rulePanel(a, risks, rows) {
+  const start = supplyHeader(w, a, btn, aid.global)
+  const tail = supplyFooter(w, a, btn)
+  if (aid.global) return start + needsPanel(w, a, btn, aid, rows) + tail
   const rule = a.reserve
   const m = w.markets[ruleTown],
     history = m.history ?? []
@@ -104,12 +110,9 @@ function rulePanel(a) {
     rows
       .map(([id, name]) => `<option value="${id}" ${id == chosen ? 'selected' : ''}>${name}</option>`)
       .join('')
-  const reserved = rule
-    ? `${towns[rule.to].name} · ${goods[rule.good]} ≤ ${rule.limit} 份${rule.backhaul ? ' · 顺带余货' : ''}`
-    : '未设保供命令'
-  const inactive = !['work', 'trade', 'patrol', 'watch', 'contract', 'escort'].includes(a.mode)
-  return `<div class="sub"><h1>保供</h1><strong>${a.errand ? '正在执行' : !rule ? '未启用' : inactive ? '待命' : '监看中'}</strong></div>
-    <p>${reserved}${rule && inactive ? '。选择跑商、护商、巡路、驻守、寻约或谋生后生效。' : ''}</p>
+  return (
+    start +
+    `<h3>只盯一座聚落的一种现货</h3>
     <div class="grid">
       <label>送到<select id="ruleTown">${options(
         Object.entries(towns).map(([id, t]) => [id, t.name]),
@@ -127,10 +130,10 @@ function rulePanel(a) {
       <label class="check"><input type="checkbox" id="backhaul" ${backhaul ? 'checked' : ''}> 交清后再运一趟当地余货</label>
       <p class="good">${deal ? `按现价可从${towns[deal.from].name}带 ${deal.count} 份，需 ${deal.cost} G，往交货地共 ${deal.length} 刻。` : reason + '。'}</p>
       ${btn(rule ? '更新命令' : '启用保供', 'reserve', '', 'wide gold')}
-      ${rule ? btn('停止下次保供', 'unreserve', '', 'wide') : ''}
     </div>
-    <p>空载到镇后检查库存，每次只照看一地一货。完成后恢复原命令，至少隔四刻才再次改派。更新不改变在途安排。</p>
-    <span class="muted">累计保供 ${w.totals.supplied ?? 0} 份 · 护卫费 ${w.totals.fees ?? 0} G</span>`
+    <p>空载到镇后检查库存，交清后恢复原命令，至少隔四刻再自动改派。更新不改变在途安排。</p>` +
+    tail
+  )
 }
 function offersPanel(a) {
   const list = rankPosts(w, a)
@@ -263,7 +266,7 @@ function activePlan(a) {
     return `<div class="card"><h3>缴获的${goods[a.haul.good]} × ${a.haul.count}</h3><p>前往${towns[a.haul.to].name}出售，清货后恢复${modes[a.mode]}。改派可自行留货。</p></div>`
   if (a.mode === 'contract' && !a.errand) return seekPanel(a)
   if (a.mode === 'watch' && !a.errand) return watchPanel(a, a.job.to)
-  if (a.mode === 'move' || a.mode === 'patrol' || a.mode === 'hunt') {
+  if (!a.errand && (a.mode === 'move' || a.mode === 'patrol' || a.mode === 'hunt')) {
     const t = w.totals
     const goal = a.mode === 'hunt' ? w.actors.find((b) => b.id === a.job.id).pos : a.goal
     const left = goal ? route(a.pos, goal).length : 0
@@ -347,7 +350,7 @@ function market(a) {
   return (
     title +
     `<p>现钱 ${m.cash} G · ${at ? '每次手动交易花一刻，替换原命令。' : '需到场才能交易。可指定一种货物送来。'}</p>
-  <table><thead><tr><th>货品</th><th>现 / 需</th><th>携带</th><th>买入</th><th>卖出</th></tr></thead><tbody>
+  <table><thead><tr><th>货品</th><th>现 / 目标</th><th>携带</th><th>买入</th><th>卖出</th></tr></thead><tbody>
   ${goodIds
     .map((g) => {
       const { buy, sell } = quote(m, g)
@@ -356,13 +359,14 @@ function market(a) {
     })
     .join('')}</tbody></table>
   ${btn(w.depots?.[selected] ? '查看当地货仓 · ' + w.depots[selected].cash + ' G' : Object.values(w.rivals ?? {}).some((d) => d.to === selected) ? '同行报价与开仓' : '在这里开仓', 'warehouse', selected, 'wide')}
+  ${marketNeeds(w, selected)}
   <div class="sub"><h3>补货请求 · 按交付时成交</h3>${btn('设为保供地', 'chooseTown', selected)}</div>
   ${
     requests(w)
       .filter((r) => r.to === selected)
       .map((r) => {
         const offer = proposal(w, a, r)
-        return `<div class="row"><span>${goods[r.good]} 缺 ${r.gap}　${offer ? (offer.loaded ? '随身带货' : towns[offer.from].name + '取货') : '暂无货路'}</span>${btn('送货', 'supply', selected + ':' + r.good, '', !offer)}</div>`
+        return `<div class="row"><span>${goods[r.good]} 可收 ${r.gap}　${offer ? (offer.loaded ? '随身带货' : towns[offer.from].name + '取货') : '暂无货路'}</span>${btn('送货', 'supply', selected + ':' + r.good, '', !offer)}</div>`
       })
       .join('') || '<p>没有出得起钱的买家。</p>'
   }
@@ -473,7 +477,11 @@ function draw() {
   ]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`)
     .join('')
-  const view = travelView(w, a, tab === 'market' || tab === 'warehouse' ? selected : null)
+  const needRows = tab === 'rule' && aid.global ? rankNeeds(w, a, aid.good) : []
+  const dispatch = needRows.find((r) => !r.reason)?.deal
+  const preview = dispatch ? (dispatch.from === a.pos ? dispatch.to : dispatch.from) : null
+  const view = travelView(w, a, preview ?? (tab === 'market' || tab === 'warehouse' ? selected : null))
+  if (dispatch) view.dispatch = dispatch
   const risks = tab === 'actors' || tab === 'plan' ? rankRelief(w, a) : []
   if (tab === 'actors' || (a.mode === 'patrol' && a.reliefFirst)) view.intercept = risks[0]?.pos
   el('chart').innerHTML = render(w, selected, tab === 'actors' ? focus : 'us', view)
@@ -489,7 +497,7 @@ function draw() {
     el('panel').innerHTML =
       tab === 'warehouse'
         ? depotPanel(w, a, selected, depotGood, btn)
-        : { plan, team, actors, market, rule: rulePanel }[tab](a, risks)
+        : { plan, team, actors, market, rule: rulePanel }[tab](a, risks, needRows)
   el('filter').textContent = personal ? '查看全境' : '只看本团'
   el('journal').innerHTML =
     w.log
@@ -640,6 +648,7 @@ function start() {
         if (confirm('重开会覆盖这份本机存档。确认重新开始？')) {
           w = createWorld()
           depotGood = 'grain'
+          Object.assign(aid, { global: true, good: 'all', gap: 1, expanded: false })
           clock = createClock(Date.now())
           tab = 'plan'
           focus = 'us'
@@ -648,6 +657,30 @@ function start() {
           readError = false
         }
         break
+      case 'ruleMode':
+        aid.global = id === 'needs'
+        break
+      case 'aidGood':
+        aid.good = id
+        aid.expanded = false
+        break
+      case 'aidGap':
+        aid.gap = Number(id)
+        break
+      case 'moreAid':
+        aid.expanded = !aid.expanded
+        break
+      case 'needs':
+        command(w, { type: 'reserve', policy: 'needs', good: aid.good, gap: aid.gap })
+        break
+      case 'aid': {
+        const [to, good, from] = id.split(':')
+        if (command(w, { type: 'aid', to, good, from })) {
+          tab = 'plan'
+          following = true
+        }
+        break
+      }
       case 'reserve':
         command(w, { type: 'reserve', to: ruleTown, good: ruleGood, limit: ruleLimit, backhaul })
         tab = 'plan'
@@ -658,8 +691,10 @@ function start() {
         break
       case 'chooseTown':
         tab = 'rule'
-        ruleTown = id
-        ruleLimit = Math.min(ruleLimit, w.markets[id].target[ruleGood] - 1)
+        aid.global = false
+        ruleTown = id.split(':')[0]
+        ruleGood = id.split(':')[1] ?? ruleGood
+        ruleLimit = Math.min(ruleLimit, w.markets[ruleTown].target[ruleGood] - 1)
         break
       case 'filter':
         personal = !personal
@@ -674,6 +709,13 @@ function start() {
         }
         if (tab === 'rule' && p().reserve) {
           const r = p().reserve
+          aid.global = r.policy === 'needs'
+          if (aid.global) {
+            aid.good = r.good
+            aid.gap = r.gap ?? 1
+            following = true
+            break
+          }
           ruleTown = r.to
           ruleGood = r.good
           ruleLimit = r.limit

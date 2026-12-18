@@ -1,6 +1,6 @@
 import { goods } from './market.js'
 import { towns } from './map.js'
-import { proposal, unload } from './freight.js'
+import { proposal, unload, endErrand } from './freight.js'
 import { transferCargo } from './plunder.js'
 
 export const loaded = (a) => Object.values(a.cargo).some((n) => n > 0)
@@ -20,10 +20,7 @@ function abandon(w, a) {
     a.job = null
     a.mode = 'rest'
   }
-  if (a.errand) {
-    a.errand = null
-    a.reserveAfter = w.tick + 5
-  }
+  if (a.errand) endErrand(w, a)
 }
 
 export function seize(w, victim, enemy) {

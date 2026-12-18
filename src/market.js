@@ -60,37 +60,43 @@ export function trade(market, actor, good, side) {
   return true
 }
 
+// Only the supplied stock changes. Forecasts run this same step on scratch stock.
+export function produceStock(id, stock, target, day) {
+  const [, , output, interval] = towns[id]
+  const produced = lot(),
+    consumed = lot(),
+    shortage = lot()
+  let forged = 0
+  for (const good of types) {
+    const room = Math.max(0, 3 * target[good] - stock[good])
+    produced[good] = Math.min(room, output[good])
+    stock[good] += produced[good]
+    if (interval[good] && day % interval[good] === 0) {
+      consumed[good] = Math.min(1, stock[good])
+      stock[good] -= consumed[good]
+      shortage[good] = 1 - consumed[good]
+    }
+  }
+  // 炉满暂停。缺一种料时另一种留库，补齐后从当天恢复，不补开过去的班次。
+  if (id === 'iron' && stock.tools + 2 <= 3 * target.tools) {
+    shortage.grain = Number(stock.grain === 0)
+    shortage.coal = Number(stock.coal === 0)
+    if (!shortage.grain && !shortage.coal) {
+      stock.grain--
+      stock.coal--
+      consumed.grain = consumed.coal = 1
+      forged = produced.tools = 2
+      stock.tools += forged
+    }
+  }
+  return { produced, consumed, shortage, forged }
+}
+
 // 每天收市后调用一次。last 只记日结流量，不把白天已经结清的交易再计一次。
 export function produce(markets, day) {
   for (const [id, market] of Object.entries(markets)) {
-    const [, , output, interval, tax] = towns[id]
-    const { stock, target } = market
-    const produced = lot(),
-      consumed = lot(),
-      shortage = lot()
-    let forged = 0
-    for (const good of types) {
-      const room = Math.max(0, 3 * target[good] - stock[good])
-      produced[good] = Math.min(room, output[good])
-      stock[good] += produced[good]
-      if (interval[good] && day % interval[good] === 0) {
-        consumed[good] = Math.min(1, stock[good])
-        stock[good] -= consumed[good]
-        shortage[good] = 1 - consumed[good]
-      }
-    }
-    // 炉满暂停。缺一种料时另一种留库，补齐后从当天恢复，不补开过去的班次。
-    if (id === 'iron' && stock.tools + 2 <= 3 * target.tools) {
-      shortage.grain = Number(stock.grain === 0)
-      shortage.coal = Number(stock.coal === 0)
-      if (!shortage.grain && !shortage.coal) {
-        stock.grain--
-        stock.coal--
-        consumed.grain = consumed.coal = 1
-        forged = produced.tools = 2
-        stock.tools += forged
-      }
-    }
+    const tax = towns[id][4]
+    const { produced, consumed, shortage, forged } = produceStock(id, market.stock, market.target, day)
     // 住户和炉主按每件实耗交两金。收市余额超过120金时，上缴超出部分的四分之一。
     const income = tax + 2 * types.reduce((sum, good) => sum + consumed[good], 0)
     const expense = Math.ceil(Math.max(0, market.cash + income - 120) / 4)
