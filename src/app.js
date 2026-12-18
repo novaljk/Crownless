@@ -4,10 +4,11 @@ import { render } from './chart.js'
 import { stats, roles, maxUnits } from './company.js'
 import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
+import { supplyCheck } from './freight.js'
 
 const el = (id) => document.getElementById(id)
 const key = 'crownless-world-v1'
-const names = { plan: '指挥', market: '市场', team: '队伍', actors: '追踪' }
+const names = { plan: '指挥', market: '市场', team: '队伍', actors: '追踪', rule: '保供' }
 const goodIds = Object.keys(goods)
 const load = (a) => Object.values(a.cargo).reduce((n, v) => n + v, 0)
 let w,
@@ -17,6 +18,10 @@ let w,
   tab = 'plan',
   personal = false,
   following = true
+let ruleTown = 'iron',
+  ruleGood = 'grain',
+  ruleLimit = 2,
+  backhaul = false
 let offline = '',
   readError = false,
   catchingUp = false
@@ -28,6 +33,11 @@ function time(t) {
   return `第 ${Math.floor(t / 4) + 1} 日 · ${['晨', '午', '暮', '夜'][t % 4]}`
 }
 function state(a) {
+  if (a.stall) return '整货 · 余 ' + a.stall + ' 刻'
+  if (a.errand)
+    return { deliver: '保供途中', export: '查看余货', return: '运出余货', resell: '余货改卖' }[
+      a.errand.phase
+    ]
   if (a.pending) return '准备交易或招募'
   if (a.recovering) return '补充军饷'
   if (a.mode === 'move') return '前往' + points[a.goal].name
@@ -36,7 +46,71 @@ function state(a) {
   if (a.mode === 'supply') return '运' + goods[a.job.good] + '至' + towns[a.job.to].name
   return modes[a.mode] ?? '伺机劫掠'
 }
+function shipment(a) {
+  const f = a.freight
+  if (!f) return ''
+  const m = w.markets[f.to]
+  return `<p>${towns[f.from].name} → ${towns[f.to].name} · ${goods[f.good]} × ${a.cargo[f.good]}<br>目的地尚缺 ${Math.max(0, m.target[f.good] - m.stock[f.good])} 份，尚未锁价。</p>`
+}
+function rulePanel(a) {
+  const rule = a.reserve
+  const m = w.markets[ruleTown],
+    history = m.history ?? []
+  const gap = history.reduce((n, d) => n + d.shortage[ruleGood], 0)
+  const { deal, reason } = supplyCheck(w, a, { to: ruleTown, good: ruleGood, limit: ruleLimit })
+  const options = (rows, chosen) =>
+    rows
+      .map(([id, name]) => `<option value="${id}" ${id == chosen ? 'selected' : ''}>${name}</option>`)
+      .join('')
+  const reserved = rule
+    ? `${towns[rule.to].name} · ${goods[rule.good]} ≤ ${rule.limit} 份${rule.backhaul ? ' · 顺带余货' : ''}`
+    : '未设保供命令'
+  const inactive = !['work', 'trade', 'patrol', 'escort'].includes(a.mode)
+  return `<div class="sub"><h1>保供</h1><strong>${a.errand ? '正在执行' : !rule ? '未启用' : inactive ? '待命' : '监看中'}</strong></div>
+    <p>${reserved}${rule && inactive ? '。选择跑商、护商、巡路或谋生后生效。' : ''}</p>
+    <div class="grid">
+      <label>送到<select id="ruleTown">${options(
+        Object.entries(towns).map(([id, t]) => [id, t.name]),
+        ruleTown,
+      )}</select></label>
+      <label>货物<select id="ruleGood">${options(Object.entries(goods), ruleGood)}</select></label>
+    </div>
+    <div class="card">
+      <h3>${towns[ruleTown].name} · ${goods[ruleGood]}现存 ${m.stock[ruleGood]} / ${m.target[ruleGood]}</h3>
+      ${history.length ? `<p>近 ${history.length} 日未满足 ${gap} 份${ruleTown === 'iron' ? `，开炉 ${history.filter((d) => d.forged).length} 日，成品满仓 ${history.filter((d) => !d.forged && !d.shortage.coal && !d.shortage.grain).length} 日` : ''}。</p>` : '<p>第一晚结算后可查看近七日短缺。</p>'}
+      <label>库存不高于几份时出发<select id="ruleLimit">${options(
+        Array.from({ length: m.target[ruleGood] }, (_, i) => [i, i + ' 份']),
+        ruleLimit,
+      )}</select></label>
+      <label class="check"><input type="checkbox" id="backhaul" ${backhaul ? 'checked' : ''}> 交清后再运一趟当地余货</label>
+      <p class="good">${deal ? `按现价可从${towns[deal.from].name}带 ${deal.count} 份，需 ${deal.cost} G，往交货地共 ${deal.length} 刻。` : reason + '。'}</p>
+      ${btn(rule ? '更新命令' : '启用保供', 'reserve', '', 'wide gold')}
+      ${rule ? btn('停止下次保供', 'unreserve', '', 'wide') : ''}
+    </div>
+    <p>空载到镇后检查库存，每次只照看一地一货。完成后恢复原命令，至少隔四刻才再次改派。更新不改变在途安排。</p>
+    <span class="muted">累计保供 ${w.totals.supplied ?? 0} 份 · 护卫费 ${w.totals.fees ?? 0} G</span>`
+}
+function activePlan(a) {
+  const base =
+    a.mode === 'escort' ? '护送' + w.actors.find((b) => b.id === a.job.id).name : modes[a.mode]
+  if (a.errand)
+    return `<div class="card"><h3>保供后恢复${base}</h3>
+    <h2>${towns[a.errand.to].name} · ${goods[a.errand.good]}</h2>
+    ${shipment(a) || `<p>${a.errand.phase === 'export' ? '下一刻查看当地余货' : '前往' + towns[a.errand.from].name + '取货'}</p>`}
+    ${btn('查看保供', 'tab', 'rule', 'wide')}</div>`
+  if (a.mode === 'escort') {
+    const m = w.actors.find((b) => b.id === a.job.id)
+    const separate = a.pos !== m.pos
+    return `<div class="card"><h3>${a.recovering ? '先留城补饷' : separate ? '追赶中 · 相距 ' + route(a.pos, m.pos).length + ' 步' : m.stall ? '商队整货中' : a.cooldown > 1 ? '战后休整 · 暂不能领费' : '已会合 · ' + points[m.pos].name}</h3>
+    <h2>${m.name} · 战力 ${stats(m).power}</h2>
+    ${shipment(m) || '<p>空载寻货，暂不支付护卫费。</p>'}
+    <p>累计拦下 ${w.totals.blocks ?? 0} 次袭击，已领 ${w.totals.fees ?? 0} G。</p>
+    ${btn('查看商队', 'entity', m.id, 'wide')}</div>`
+  }
+  return ''
+}
 function plan(a) {
+  const activity = activePlan(a)
   const deal = proposal(w, a, a.mode === 'supply' ? a.job : null)
   const stance = {
     guard: '同等战力可守胜，败方一人受伤。',
@@ -47,14 +121,17 @@ function plan(a) {
     <p>点城镇查看行情，点旗帜追踪或护送。每四刻结算薪饷。</p>
     <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
     <h3>途中遭遇</h3><div class="chips">${['guard', 'attack', 'avoid'].map((s, i) => btn(['防守', '强攻', '避战'][i], 'stance', s, a.stance === s ? 'active' : '')).join('')}</div><p>${stance[a.stance]}</p>
-    <div class="card"><h3>${load(a) ? '寻找买家' : '当前可做的生意'}</h3>
+    ${
+      activity ||
+      `<div class="card"><h3>${load(a) ? '寻找买家' : '当前可做的生意'}</h3>
     ${
       deal
         ? `<h2>${points[deal.from].name} → ${towns[deal.to].name}</h2>
     <p>${goods[deal.good]} × ${deal.count}　约 ${deal.length} 刻<br>${deal.loaded ? '预计收款 ' + deal.revenue : '进货 ' + deal.cost + '　预计毛利 ' + (deal.revenue - deal.cost)} G · 到站按现价成交</p>
     ${btn('只跑这一趟', 'supply', deal.to + ':' + deal.good, 'wide gold')}`
         : '<p>暂时没有合算的去处。理货每天一班，市场付 5 G。</p>'
-    }</div>
+    }</div>`
+    }
     <p>${a.recovering ? '钱够六天薪饷后恢复原命令。' : '暂停时选好命令，按继续或走一刻。小队不足四日薪饷时可回城理货。'}</p>`
 }
 function market(a) {
@@ -73,7 +150,7 @@ function market(a) {
       return `<tr><td>${goods[g]}</td><td class="${wanted ? 'good' : ''}">${m.stock[g]} / ${m.target[g]}</td><td>${a.cargo[g]}</td><td>${at ? btn(buy, 'buy', g, '', !m.stock[g] || buy > a.cash || load(a) >= a.capacity) : m.stock[g] ? buy : '—'}</td><td>${at ? btn(wanted ? sell : '—', 'sell', g, '', !wanted || !a.cargo[g]) : wanted ? sell : '—'}</td></tr>`
     })
     .join('')}</tbody></table>
-  <h3>补货请求 · 按交付时成交</h3>
+  <div class="sub"><h3>补货请求 · 按交付时成交</h3>${btn('设为保供地', 'chooseTown', selected)}</div>
   ${
     requests(w)
       .filter((r) => r.to === selected)
@@ -128,7 +205,8 @@ function actors(a) {
       )
       .join('') +
     `<div class="card"><h2>${b.name}</h2><p>${state(b)} · 载货 ${load(b)}/${b.capacity} · 斥候 ${stats(b).scouts}</p>
-    ${b.id === 'us' ? btn('指挥本团', 'tab', 'plan') : btn('追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后同路，商队有货且付得起时每步支付 2 G。遇袭由你先迎战。</p>' : ''}</div>`
+    ${shipment(b)}
+    ${b.id === 'us' ? btn('指挥本团', 'tab', 'plan') : btn('追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
   )
 }
 function draw() {
@@ -149,11 +227,16 @@ function draw() {
   ]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`)
     .join('')
-  el('chart').innerHTML = render(w, selected)
+  el('chart').innerHTML = render(w, selected, tab === 'actors' ? focus : 'us')
   el('tabs').innerHTML = Object.entries(names)
     .map(([k, v]) => btn(v, 'tab', k, k === tab ? 'on' : ''))
     .join('')
-  el('panel').innerHTML = { plan, team, actors, market }[tab](a)
+  if (
+    tab !== 'rule' ||
+    !el('panel').contains(document.activeElement) ||
+    document.activeElement.tagName !== 'SELECT'
+  )
+    el('panel').innerHTML = { plan, team, actors, market, rule: rulePanel }[tab](a)
   el('filter').textContent = personal ? '查看全境' : '只看本团'
   el('journal').innerHTML =
     w.log
@@ -244,6 +327,18 @@ function start() {
     draw()
     save()
   }
+  document.addEventListener('change', (e) => {
+    const input = e.target
+    if (input.id === 'ruleTown') ruleTown = input.value
+    else if (input.id === 'ruleGood') ruleGood = input.value
+    else if (input.id === 'ruleLimit') ruleLimit = Number(input.value)
+    else if (input.id === 'backhaul') backhaul = input.checked
+    else return
+    ruleLimit = Math.min(ruleLimit, w.markets[ruleTown].target[ruleGood] - 1)
+    input.blur()
+    draw()
+    el(input.id)?.focus()
+  })
   document.addEventListener('keydown', (e) => {
     const node = e.target.closest('[role=button]')
     if (node && ['Enter', ' '].includes(e.key)) {
@@ -256,6 +351,7 @@ function start() {
     if (!node || catchingUp) return
     const { act, id } = node.dataset
     sync(clock, Date.now(), runTick)
+    if (el('panel').contains(node)) node.blur()
     switch (act) {
       case 'run':
         configure(clock, Date.now(), runTick, { running: !clock.running })
@@ -276,11 +372,31 @@ function start() {
           readError = false
         }
         break
+      case 'reserve':
+        command(w, { type: 'reserve', to: ruleTown, good: ruleGood, limit: ruleLimit, backhaul })
+        tab = 'plan'
+        following = true
+        break
+      case 'unreserve':
+        command(w, { type: 'reserve', limit: null })
+        break
+      case 'chooseTown':
+        tab = 'rule'
+        ruleTown = id
+        ruleLimit = Math.min(ruleLimit, w.markets[id].target[ruleGood] - 1)
+        break
       case 'filter':
         personal = !personal
         break
       case 'tab':
         tab = id
+        if (tab === 'rule' && p().reserve) {
+          const r = p().reserve
+          ruleTown = r.to
+          ruleGood = r.good
+          ruleLimit = r.limit
+          backhaul = r.backhaul
+        }
         if (tab !== 'market') following = true
         break
       case 'entity':

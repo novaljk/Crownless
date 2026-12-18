@@ -55,11 +55,12 @@ function land() {
     <g fill="#756442" font-family="SimSun,serif" font-size="17" letter-spacing="6"><text x="394" y="112">黑松谷</text><text x="623" y="188" transform="rotate(-19 623 188)">旧王大道</text><text x="32" y="536" font-size="20" font-weight="bold">冬哨边境</text></g>`
 }
 const base = land()
-export function render(w, focus) {
+export function render(w, focus, actorId) {
   let chart = base
-  const player = w.actors.find((a) => a.id === 'us')
-  if (player.goal) {
-    const ids = [player.pos, ...route(player.pos, player.goal)]
+  const player = w.actors.find((a) => a.id === actorId) ?? w.actors[0]
+  const target = player.goal ?? player.freight?.to
+  if (target) {
+    const ids = [player.pos, ...route(player.pos, target)]
     chart += `<polyline points="${ids.map((id) => points[id].x + ',' + points[id].y).join(' ')}" fill="none" stroke="#a5640e" stroke-width="5"/>`
   }
   for (const [id, { name, x, y }] of Object.entries(points)) {

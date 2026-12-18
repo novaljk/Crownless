@@ -439,3 +439,23 @@ footer button {
     font-size: 13px;
   }
 }
+#panel label {
+  font-size: 14px;
+  color: var(--dim);
+}
+#panel select {
+  display: block;
+  width: 100%;
+  margin: 5px 0 0;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--gold);
+}

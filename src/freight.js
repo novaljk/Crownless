@@ -1,0 +1,208 @@
+import { towns, points, route } from './map.js'
+import { goods, quote, trade } from './market.js'
+
+const locations = Object.keys(towns)
+const kinds = Object.keys(goods)
+const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0)
+export const distance = Object.fromEntries(
+  Object.keys(points).map((p) => [
+    p,
+    Object.fromEntries(Object.keys(points).map((q) => [q, route(p, q).length])),
+  ]),
+)
+// A notice describes current demand. No seller can reserve the same funds twice.
+export function requests(w) {
+  const out = []
+  for (const to of locations) {
+    const m = w.markets[to]
+    for (const good of kinds) {
+      const gap = m.target[good] - m.stock[good]
+      const price = quote(m, good).sell
+      if (gap > 0 && m.cash >= price) out.push({ to, good, gap, price, urgency: gap / m.target[good] })
+    }
+  }
+  return out.sort((a, b) => b.urgency - a.urgency || b.gap - a.gap)
+}
+
+// Quote marginal units on scratch stock. No income until an actual buyer accepts.
+function offer(w, a, job) {
+  const loaded = sum(a.cargo) > 0
+  let best = null
+  for (const good of job?.good ? [job.good] : kinds) {
+    if (loaded && !a.cargo[good]) continue
+    for (const from of loaded ? [a.pos] : job?.from ? [job.from] : locations) {
+      const seller = w.markets[from]
+      if (!loaded && seller.stock[good] <= seller.target[good]) continue
+      const available = loaded
+        ? a.cargo[good]
+        : Math.min(a.capacity, seller.stock[good] - seller.target[good])
+      for (const to of job?.to ? [job.to] : locations) {
+        if (!loaded && to === from) continue
+        const buyer = w.markets[to]
+        const n = Math.min(buyer.target[good] - buyer.stock[good], available)
+        if (n <= 0) continue
+        const length = distance[a.pos][from] + distance[from][to] + (loaded ? 1 : 2)
+        let cost = 0,
+          revenue = 0
+        for (let i = 0; i < n; i++) {
+          const ask = loaded
+            ? 0
+            : quote({ target: seller.target, stock: { [good]: seller.stock[good] - i } }, good).buy
+          const bid = quote(
+            { target: buyer.target, stock: { [good]: buyer.stock[good] + i } },
+            good,
+          ).sell
+          if (
+            bid <= ask ||
+            revenue + bid > buyer.cash ||
+            (!loaded && cost + ask + Math.ceil(length / 4) * a.units.length > a.cash)
+          )
+            break
+          cost += ask
+          revenue += bid
+          const score = (revenue - cost) / length
+          if (!best || score > best.score)
+            best = { from, to, good, count: i + 1, score, cost, revenue, loaded, length }
+        }
+      }
+    }
+  }
+  return best
+}
+
+export function proposal(w, a, job = null) {
+  if (job) return offer(w, a, job)
+  if (a.errand?.phase === 'deliver') return offer(w, a, a.errand)
+  if (a.errand?.phase === 'export') return offer(w, a, { from: a.pos })
+  // A spot quote at a passing town must not silently change the buyer.
+  if (a.freight && a.cargo[a.freight.good]) {
+    const promised = offer(w, a, a.freight)
+    if (promised) return promised
+  }
+  return offer(w, a, null)
+}
+
+export function configureSupply(w, a, { to, good, limit, backhaul = false }) {
+  if (limit === null) {
+    a.reserve = null
+    return true
+  }
+  if (
+    !Object.hasOwn(towns, to) ||
+    !Object.hasOwn(goods, good) ||
+    !Number.isInteger(limit) ||
+    limit < 0 ||
+    limit >= w.markets[to].target[good]
+  )
+    return false
+  a.reserve = { to, good, limit, backhaul: backhaul === true }
+  return true
+}
+
+// The panel asks about the next turn. The planner calls the same check
+// inside the current turn, after higher-priority bids have been resolved.
+export function supplyCheck(w, a, rule = a.reserve, at = w.tick + 1) {
+  if (!rule) return { reason: '未设置' }
+  if (a.errand) return { reason: '本趟已出发，新条件下趟生效' }
+  if (!['trade', 'patrol', 'escort', 'work'].includes(a.mode))
+    return { reason: '选好持续命令后才会出发' }
+  if (a.stall) return { reason: '先完成战后整货' }
+  if (!a.units.some((u) => !u.wounded)) return { reason: '无人可出勤' }
+  if (sum(a.cargo)) return { reason: '先清空现有货舱' }
+  const wage = a.units.length
+  if (a.mode !== 'work' && wage < 5 && a.cash < wage * (a.recovering ? 6 : 4))
+    return { reason: '先补足薪饷' }
+  if (!towns[a.pos]) return { reason: '到下一座聚落时再查' }
+  if (at < a.reserveAfter) return { reason: `原命令还要执行 ${a.reserveAfter - at} 刻` }
+  const { to, good, limit } = rule
+  if (w.markets[to].stock[good] > limit) return { reason: '库存高于下限' }
+  if (w.markets[to].cash < quote(w.markets[to], good).sell) return { reason: '买家付不起一份货款' }
+  if (!locations.some((id) => w.markets[id].stock[good] > w.markets[id].target[good]))
+    return { reason: '各地都没有余货' }
+  const deal = offer(w, a, rule)
+  if (deal) return { deal }
+  const affordable = offer(w, { ...a, cash: Infinity }, rule)
+  return { reason: affordable ? '买货后不够支付路上薪饷' : '当前没有正价差' }
+}
+
+export function considerSupply(w, a, note) {
+  if (!a.reserve) return
+  const { deal } = supplyCheck(w, a, a.reserve, w.tick)
+  if (!deal) return
+  const { to, good } = a.reserve
+  a.errand = { ...a.reserve, from: deal.from, phase: 'deliver' }
+  note(
+    w,
+    `${towns[to].name}只剩 ${w.markets[to].stock[good]} 份${goods[good]}，转去${towns[deal.from].name}取货。`,
+    a,
+  )
+}
+
+function finish(w, a, note) {
+  if (a.mode === 'supply') {
+    a.mode = 'rest'
+    a.job = null
+  }
+  if (a.errand) {
+    if (sum(a.cargo)) {
+      a.errand.phase = 'resell'
+      note(w, '买家没收完，先给余货另找销路。', a)
+    } else {
+      a.errand = null
+      a.reserveAfter = w.tick + 5
+      note(w, '保供行程结束，下一刻恢复原命令。', a)
+    }
+  }
+}
+
+export function marketTurn(w, a, note, work) {
+  if (a.goal && a.goal !== a.pos && !towns[a.pos]) return a.goal
+  const job = a.mode === 'supply' ? a.job : a.errand?.phase === 'deliver' ? a.errand : null
+  // Check price and physical stock again after travel. Never book a predicted receipt.
+  let deal = proposal(w, a, job)
+  if (job && a.errand && !sum(a.cargo) && w.markets[job.to].stock[job.good] > job.limit) deal = null
+  if (!deal) {
+    if (a.errand?.phase === 'export') {
+      finish(w, a, note)
+      return null
+    }
+    if (job) {
+      note(w, `${towns[job.to].name}的${goods[job.good]}补货条件已变化，未成交。`, a)
+      finish(w, a, note)
+      return null
+    }
+    return work(w, a)
+  }
+  const { from, to, good, count, loaded } = deal
+  if (loaded && a.freight && a.freight.to !== to) {
+    note(w, `${a.name}原买家不能收货，改送${towns[to].name}。`, a)
+    a.freight.to = to
+  }
+  const target = loaded ? to : from
+  if (a.pos !== target) return target
+  const start = a.cash
+  let moved = 0
+  while (moved < count && trade(w.markets[target], a, good, loaded ? 'sell' : 'buy')) moved++
+  a.busy = true
+  if (loaded) {
+    w.totals.sold += moved
+    if (a.id === 'us') w.totals.playerSales += moved
+    if (a.errand?.phase === 'deliver') w.totals.supplied += moved
+    if (!a.cargo[good]) a.freight = null
+  } else {
+    a.freight = { from, to, good, loadedAt: w.tick }
+    if (a.errand?.phase === 'export') a.errand.phase = 'return'
+  }
+  note(
+    w,
+    `${a.name}在${towns[target].name}${loaded ? '交付' : '购入'}${moved}份${goods[good]}，${loaded ? '+' : '−'}${Math.abs(a.cash - start)} G${loaded ? '' : '，送往' + towns[to].name}。`,
+    a,
+  )
+  if (loaded) {
+    if (a.errand?.phase === 'deliver' && a.errand.backhaul && !sum(a.cargo)) {
+      a.errand.phase = 'export'
+      note(w, '已交货，下刻查看当地余货。', a)
+    } else finish(w, a, note)
+  }
+  return null
+}

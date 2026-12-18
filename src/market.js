@@ -92,5 +92,8 @@ export function produce(markets, day) {
     const expense = Math.ceil(Math.max(0, market.cash + income - 120) / 4)
     market.cash += income - expense
     market.last = { day, produced, consumed, shortage, income, expense, forged }
+    market.history ??= []
+    market.history.push({ day, shortage, forged })
+    if (market.history.length > 7) market.history.shift()
   }
 }

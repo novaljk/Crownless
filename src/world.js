@@ -1,15 +1,10 @@
-import { towns, points, route, advance } from './map.js'
+import { towns, points, advance } from './map.js'
 import { createMarkets, goods, quote, trade, produce } from './market.js'
 import { createCompany, stats, recruit, roles, battle, upkeep } from './company.js'
 
+import { distance, marketTurn, configureSupply, considerSupply } from './freight.js'
+export { proposal, requests } from './freight.js'
 const locations = Object.keys(towns)
-const kinds = Object.keys(goods)
-const distance = Object.fromEntries(
-  Object.keys(points).map((p) => [
-    p,
-    Object.fromEntries(Object.keys(points).map((q) => [q, route(p, q).length])),
-  ]),
-)
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0)
 const byId = (w, id) => w.actors.find((a) => a.id === id)
 const nearest = (pos, ids) => ids.reduce((p, q) => (distance[pos][q] < distance[pos][p] ? q : p))
@@ -51,7 +46,19 @@ export function createWorld() {
     log: [],
     bounties: {},
     worked: {},
-    totals: { sold: 0, forged: 0, missed: 0, fights: 0, rewards: 0, playerSales: 0, playerWins: 0 },
+    totals: {
+      sold: 0,
+      forged: 0,
+      missed: 0,
+      fights: 0,
+      rewards: 0,
+      playerSales: 0,
+      playerWins: 0,
+      fees: 0,
+      blocks: 0,
+      delays: 0,
+      supplied: 0,
+    },
   }
 }
 
@@ -65,6 +72,7 @@ export function command(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'reserve') return configureSupply(w, a, cmd)
   if (type === 'stance' && ['guard', 'attack', 'avoid'].includes(cmd.value)) {
     a.stance = cmd.value
     return true
@@ -102,75 +110,13 @@ export function command(w, cmd) {
     delete a.pending
     a.mode = type
   }
+  a.errand = null
+  if (type !== 'trade') a.freight = null
   a.recovering = false
   a.jobTown = null
   a.goal = type === 'move' ? to : null
   a.job = type === 'supply' ? { to, good } : ['hunt', 'escort'].includes(type) ? { id } : null
   return true
-}
-
-// A notice describes current demand. No seller can reserve the same funds twice.
-export function requests(w) {
-  const out = []
-  for (const to of locations) {
-    const m = w.markets[to]
-    for (const good of kinds) {
-      const gap = m.target[good] - m.stock[good]
-      const price = quote(m, good).sell
-      if (gap > 0 && m.cash >= price) out.push({ to, good, gap, price, urgency: gap / m.target[good] })
-    }
-  }
-  return out.sort((a, b) => b.urgency - a.urgency || b.gap - a.gap)
-}
-
-// Quote marginal units on scratch stock. No income until an actual buyer accepts.
-function offer(w, a, job) {
-  const loaded = sum(a.cargo) > 0
-  let best = null
-  for (const good of job ? [job.good] : kinds) {
-    if (loaded && !a.cargo[good]) continue
-    for (const from of loaded ? [a.pos] : locations) {
-      const seller = w.markets[from]
-      if (!loaded && seller.stock[good] <= seller.target[good]) continue
-      const available = loaded
-        ? a.cargo[good]
-        : Math.min(a.capacity, seller.stock[good] - seller.target[good])
-      for (const to of job ? [job.to] : locations) {
-        if (!loaded && to === from) continue
-        const buyer = w.markets[to]
-        const n = Math.min(buyer.target[good] - buyer.stock[good], available)
-        if (n <= 0) continue
-        const length = distance[a.pos][from] + distance[from][to] + (loaded ? 1 : 2)
-        let cost = 0,
-          revenue = 0
-        for (let i = 0; i < n; i++) {
-          const ask = loaded
-            ? 0
-            : quote({ target: seller.target, stock: { [good]: seller.stock[good] - i } }, good).buy
-          const bid = quote(
-            { target: buyer.target, stock: { [good]: buyer.stock[good] + i } },
-            good,
-          ).sell
-          if (
-            bid <= ask ||
-            revenue + bid > buyer.cash ||
-            (!loaded && cost + ask + Math.ceil(length / 4) * a.units.length > a.cash)
-          )
-            break
-          cost += ask
-          revenue += bid
-          const score = (revenue - cost) / length
-          if (!best || score > best.score)
-            best = { from, to, good, count: i + 1, score, cost, revenue, loaded, length }
-        }
-      }
-    }
-  }
-  return best
-}
-
-export function proposal(w, a, job = null) {
-  return offer(w, a, job)
 }
 
 function work(w, a) {
@@ -189,52 +135,6 @@ function work(w, a) {
     const available = locations.filter((id) => !w.worked[id] && w.markets[id].cash >= 5)
     if (available.length) return (a.jobTown = nearest(a.pos, available))
   }
-  return null
-}
-
-function marketTurn(w, a) {
-  const job = a.mode === 'supply' ? a.job : null
-  if (a.goal && a.goal !== a.pos && !towns[a.pos]) return a.goal
-  const deal = offer(w, a, job)
-  if (!deal) {
-    if (job) {
-      note(w, '没有可成交的' + goods[job.good] + '订单，货物保留。', a)
-      a.mode = 'rest'
-      a.job = null
-      return null
-    }
-    return work(w, a)
-  }
-  const { from, to, good, count, loaded } = deal
-  const target = loaded ? to : from
-  if (a.pos !== target) return target
-  const start = a.cash
-  let moved = 0
-  while (moved < count && trade(w.markets[target], a, good, loaded ? 'sell' : 'buy')) moved++
-  a.busy = true
-  if (loaded) {
-    w.totals.sold += moved
-    if (a.id === 'us') w.totals.playerSales += moved
-    if (job) {
-      a.mode = 'rest'
-      a.job = null
-    }
-  }
-  note(
-    w,
-    a.name +
-      '在' +
-      towns[target].name +
-      (loaded ? '交付' : '购入') +
-      moved +
-      '份' +
-      goods[good] +
-      '，' +
-      (loaded ? '+' : '−') +
-      Math.abs(a.cash - start) +
-      ' G。',
-    a,
-  )
   return null
 }
 
@@ -260,13 +160,15 @@ function plan(w, a) {
     delete a.pending
     return null
   }
+  if (a.errand) return marketTurn(w, a, note, work)
   if (a.mode === 'patrol' || a.mode === 'trade' || a.mode === 'escort') {
     const wage = a.units.length
     if (a.cash >= wage * 6 || (a.mode === 'trade' && sum(a.cargo))) a.recovering = false
     else if (a.cash < wage * 4 && wage < 5) a.recovering = true
     if (a.recovering) return work(w, a)
   }
-  if (a.mode === 'trade' || a.mode === 'supply') return marketTurn(w, a)
+  considerSupply(w, a, note)
+  if (a.mode === 'trade' || a.mode === 'supply' || a.errand) return marketTurn(w, a, note, work)
   if (a.mode === 'work') return work(w, a)
   if (a.mode === 'move') return a.goal
   if (a.mode === 'hunt') return byId(w, a.job.id)?.pos
@@ -299,7 +201,9 @@ function plan(w, a) {
 
 function encounter(w, a, b) {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
-  const { winner, report } = battle(a, b, a.stance)
+  if (!stats(a).ready || !stats(b).ready) return
+  const result = battle(a, b, a.stance)
+  const { winner, report } = result
   if (!winner) {
     a.cooldown = 2
     note(w, report, a)
@@ -319,71 +223,128 @@ function encounter(w, a, b) {
       w.totals.rewards += amount
       extra = ' 领赏 ' + amount + ' G。'
     }
-  } else if (!w.bounties[b.id]) {
-    const source = nearest(a.pos, locations)
-    if (w.markets[source].cash >= 18) {
-      w.markets[source].cash -= 18
-      w.bounties[b.id] = { source, amount: 18 }
-      extra = ' ' + towns[source].name + '悬赏 18 G。'
+  } else {
+    delay(w, a)
+    if (!w.bounties[b.id]) {
+      const source = nearest(a.pos, locations)
+      if (w.markets[source].cash >= 18) {
+        w.markets[source].cash -= 18
+        w.bounties[b.id] = { source, amount: 18 }
+        extra = ' ' + towns[source].name + '悬赏 18 G。'
+      }
     }
   }
   note(w, report + extra, a)
+  return result
+}
+
+function delay(w, a) {
+  if (!sum(a.cargo)) return
+  a.stall = 2
+  note(w, a.name + '重新捆货，接下来两刻不能继续赶路或交割。', a)
+}
+
+function finishHunt(w, p, q) {
+  p.mode = 'rest'
+  p.job = p.goal = null
+  note(w, '已接触' + q.name + '。', p)
 }
 
 export function tick(w) {
   w.tick++
+  // Older saves have no freight counters.
+  for (const key of ['fees', 'blocks', 'delays', 'supplied']) w.totals[key] ??= 0
   const goals = {}
   const n = w.orderSize
-  // Rotate priority for competing claims. All targets use pre-movement positions.
+  // All decisions use the same cooldown snapshot. A shift in who bids first
+  // may affect goods and jobs but cannot make a target invisible.
+  for (const a of w.actors) if (a.cooldown > 0) a.cooldown--
+  const waiting = new Set()
+  const onErrand = new Set(w.actors.filter((a) => a.errand).map((a) => a.id))
+  for (const a of w.actors) {
+    if (a.stall > 0) {
+      a.stall--
+      a.busy = true
+      waiting.add(a.id)
+      w.totals.delays++
+    }
+    if (a.mode === 'hunt') {
+      const target = byId(w, a.job.id)
+      if (a.pos === target.pos) {
+        if (target.kind === 'raider') encounter(w, a, target)
+        finishHunt(w, a, target)
+        waiting.add(a.id)
+      }
+    }
+  }
   for (let i = 0; i < n; i++) {
     const a = w.actors.find((p) => p.priority === (i + w.tick - 1) % n)
     if (!a) continue
-    if (a.cooldown) a.cooldown--
-    a.goal = goals[a.id] = plan(w, a) ?? null
-    if (a.goal && a.goal !== a.pos) a.busy = true
+    goals[a.id] = waiting.has(a.id) ? null : (plan(w, a) ?? null)
+    if (!waiting.has(a.id)) a.goal = goals[a.id]
+    if (goals[a.id] && a.goal !== a.pos) a.busy = true
   }
-  // A company that has caught up can follow the actual route of a merchant.
-  // At most one escort gets a fee for the same loaded step.
-  const protectedBy = new Map()
+
+  // Follow even during a rest between battles. Only a ready escort can bill
+  // the merchant or interpose. Protect the exact road step, not a nearby flag.
+  const escorts = new Map()
   for (const a of w.actors) {
-    if (a.mode !== 'escort' || a.recovering || !stats(a).ready) continue
-    const merchant = byId(w, a.job.id)
-    if (a.pos !== merchant.pos || protectedBy.has(merchant.id)) continue
-    goals[a.id] = a.goal = merchant.goal
-    if (!merchant.goal || merchant.goal === merchant.pos) continue
-    protectedBy.set(merchant.id, a)
+    if (
+      a.mode !== 'escort' ||
+      onErrand.has(a.id) ||
+      a.errand ||
+      a.recovering ||
+      waiting.has(a.id) ||
+      !stats(a).ready
+    )
+      continue
+    const m = byId(w, a.job.id)
+    if (a.pos !== m.pos || escorts.has(m.id)) continue
+    goals[a.id] = a.goal = goals[m.id]
+    if (!a.goal || a.goal === a.pos) continue
     a.busy = true
-    if (sum(merchant.cargo) > 0 && merchant.cash >= merchant.units.length + 2) {
-      merchant.cash -= 2
-      a.cash += 2
-      note(w, merchant.name + '支付随车护卫费 2 G。', a)
-    }
+    escorts.set(m.id, { a, m, start: m.pos, eligible: !a.cooldown })
   }
+
   const contacts = advance(w.actors, goals)
-  contacts.sort(
-    (x, y) =>
-      Number(y.some((id) => byId(w, id).mode === 'escort')) -
-      Number(x.some((id) => byId(w, id).mode === 'escort')),
-  )
+  const enemyPairs = []
   for (const [x, y] of contacts) {
     const a = byId(w, x),
       b = byId(w, y)
-    const resolve = (ally, enemy) => {
-      const shield = protectedBy.get(ally.id)
-      if (shield && !shield.cooldown) encounter(w, shield, enemy)
-      else encounter(w, ally, enemy)
-    }
-    if (a.kind === 'raider') resolve(b, a)
-    else if (b.kind === 'raider') resolve(a, b)
-    for (const [p, q] of [
-      [a, b],
-      [b, a],
-    ])
-      if (p.mode === 'hunt' && p.job.id === q.id) {
-        p.mode = 'rest'
-        p.job = p.goal = null
-        note(w, '已接触' + q.name + '。', p)
+    if (a.kind === 'raider' && b.kind !== 'raider') enemyPairs.push([b, a])
+    if (b.kind === 'raider' && a.kind !== 'raider') enemyPairs.push([a, b])
+    if (a.mode === 'hunt' && a.job.id === y) finishHunt(w, a, b)
+    if (b.mode === 'hunt' && b.job.id === x) finishHunt(w, b, a)
+  }
+  // Both merchant and escort see the same attacker. Resolve their contact
+  // once, including the case where the escort slips away without fighting.
+  const paired = new Set([...escorts.values()].map((e) => e.a.id))
+  enemyPairs.sort(([a], [b]) => Number(escorts.has(b.id)) - Number(escorts.has(a.id)))
+  for (const [ally, enemy] of enemyPairs) {
+    if (paired.has(ally.id) || enemy.cooldown) continue
+    const e = escorts.get(ally.id)
+    if (e?.eligible && !e.a.cooldown) {
+      const result = encounter(w, e.a, enemy)
+      if (result?.winner === e.a.id) {
+        w.totals.blocks++
+        continue
       }
+      if (result?.winner === enemy.id) {
+        e.eligible = false
+        delay(w, ally)
+        continue
+      }
+    }
+    if (e) e.eligible = false
+    encounter(w, ally, enemy)
+  }
+  for (const { a, m, start, eligible } of escorts.values()) {
+    if (!eligible || m.pos === start || m.pos !== a.pos || !sum(m.cargo) || m.cash < m.units.length + 2)
+      continue
+    m.cash -= 2
+    a.cash += 2
+    w.totals.fees += 2
+    note(w, m.name + '支付随车护卫费 2 G。', a)
   }
   for (const a of w.actors)
     if (a.mode === 'move' && a.pos === a.goal) {
