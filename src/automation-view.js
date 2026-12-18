@@ -64,6 +64,9 @@ function result(r) {
   if (r.sold) parts.push('卖出 ' + r.sold + ' 件')
   if (r.supplied) parts.push('保供交付 ' + r.supplied + ' 件')
   if (r.wins || r.losses) parts.push(r.wins + ' 胜 ' + r.losses + ' 负')
+  if (r.escapes) parts.push('脱离 ' + r.escapes + ' 次')
+  if (r.joint)
+    parts.push('遭合击 ' + r.joint + ' 次，截援 ' + r.cuts + ' 次，合计胜 ' + r.jointWins + ' 场')
   if (r.duels)
     parts.push(
       '前哨 ' +
@@ -112,6 +115,9 @@ export function automationView(w) {
   if (!current && !previous) return head
   return (
     head +
+    (current?.streak >= 3 && current.mode === 'patrol'
+      ? `<div class="bad">已连续脱离 ${current.streak} 次，主阵没有实战。可在战阵比较强攻的伤势，或合练提升战力。</div>`
+      : '') +
     `<details data-automation><summary style="cursor:pointer" class="muted">近七日明细${previous ? ' · 上轮' + labels[previous.mode][0] + '已结束' : ''}</summary>
     ${current ? history(current) : ''}
     ${previous ? `<h3>上一轮 · ${labels[previous.mode][0]} · ${result(previous)}</h3>${summary(previous)}${history(previous)}` : ''}

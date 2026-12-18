@@ -1,3 +1,5 @@
+import { responses, jointPlan, meetingPlan, contactAlly } from './joint.js'
+import { settleSupport } from './reinforcement.js'
 import { orderFormation, creditTerrain } from './formations.js'
 import { setSkill } from './combat-skill.js'
 import { beginFight, endFight } from './combat-log.js'
@@ -88,6 +90,8 @@ export function createWorld() {
       careTicks: 0,
       merchantFights: 0,
       merchantLosses: 0,
+      rallies: 0,
+      jointFights: 0,
       withdrawals: 0,
       driven: 0,
       flanks: 0,
@@ -179,6 +183,10 @@ function applyCommand(w, cmd) {
     a.careMax = cmd.value
     return true
   }
+  if (type === 'response' && typeof cmd.value === 'string' && Object.hasOwn(responses, cmd.value)) {
+    a.response = cmd.value
+    return true
+  }
   if (type === 'flank' && typeof cmd.value === 'string' && Object.hasOwn(flankPolicies, cmd.value)) {
     a.flank = cmd.value
     return true
@@ -232,7 +240,7 @@ function applyCommand(w, cmd) {
     a.routing = cmd.value
     return true
   }
-  if (type === 'stance' && ['guard', 'attack', 'avoid', 'adaptive'].includes(cmd.value)) {
+  if (type === 'stance' && ['guard', 'attack', 'avoid', 'adaptive', 'press'].includes(cmd.value)) {
     a.stance = cmd.value
     return true
   }
@@ -554,22 +562,72 @@ function plan(w, a, relief) {
   return circuit[a.waypoint]
 }
 
-function encounter(w, a, b, flank = false, contact = '遭遇') {
+function encounter(w, a, b, flank = false, contact = '遭遇', ally) {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
   if (!stats(a).ready || !stats(b).ready) return
   const before = stats(a).wounded
   const startCash = a.cash
   const pos = fieldPoint(a.pos, b.pos)
   const day = Math.ceil(w.tick / 4)
-  const trace = a.id === 'us' ? beginFight(w, a, b, pos, flank, contact) : null
+  const lonePower = ally && stats(b).power
+  const joint = ally && jointPlan(a, b, ally, pos)
+  const enemy = joint?.enemy ?? b
+  const front = joint?.front ?? a
+  const trace =
+    a.id === 'us' ? beginFight(w, a, enemy, pos, flank, contact, front === a ? null : front) : null
   const interception = flank && flankBattle(a, b, a.stance, pos, day)
-  const result = interception || battle(a, b, a.stance, pos, day)
+  const result = interception || battle(front, enemy, a.stance, pos, day)
   const { winner } = result
+  let assembly = ''
+  if (joint) {
+    w.totals.jointFights++
+    const count = joint.combined.supportIndices.length
+    const support = {
+      id: ally.id,
+      name: ally.name,
+      count,
+      cut: joint.cut,
+      order: a.response ?? 'hold',
+      alone: lonePower,
+    }
+    if (joint.cut) {
+      a.cash = front.cash
+      if (result.tactic) a.kit = front.kit
+      const scout = a.units.findIndex(
+        (u) => u.role === 'scout' && !u.wounded && !front.units.includes(u),
+      )
+      support.scout = scout
+      assembly = `第 ${scout + 1} 位斥候截住${ally.name}的 ${count} 名援兵，余部迎战${b.name}。`
+    } else {
+      settleSupport(b, ally, enemy)
+      assembly = `${ally.name}派出 ${count} 人，与${b.name}合击。`
+    }
+    if (trace) {
+      w.totals.playerJoint = (w.totals.playerJoint ?? 0) + 1
+      if (joint.cut) w.totals.playerCuts = (w.totals.playerCuts ?? 0) + 1
+      const alternative = joint.cut ? joint.hold : joint.split
+      support.alternative = alternative && {
+        strength: alternative.strength,
+        enemy: alternative.enemy,
+        outcome: alternative.outcome,
+        injury: alternative.injury,
+        opening: { injury: alternative.opening?.injury ?? 0 },
+      }
+      trace.record.support = support
+      if (joint.cut) trace.record.us.ranks[support.scout].cut = true
+      if (!joint.cut)
+        for (const u of trace.record.them.ranks.slice(enemy.supportStart)) u.support = ally.name
+    }
+    // As in a solo encounter, evasion still leaves the lead free to hit an exposed cart.
+    ally.busy = true
+    ally.cooldown = joint.cut ? 2 : winner === a.id ? 8 : 3
+  }
   if (interception) {
     w.totals.flanks++
     if (winner === a.id) w.totals.flankWins++
   }
   const report =
+    assembly +
     (interception ? '一名卫士包抄封路，余部接敌。' : '') +
     (result.tactic ? terrainNames[terrainAt(pos)] + ' · ' : '') +
     result.report
@@ -581,7 +639,7 @@ function encounter(w, a, b, flank = false, contact = '遭遇') {
       w.totals.escapes++
       w.totals.injuries += stats(a).wounded - before
     }
-    endFight(w, trace, a, b, report + ' 下刻用于脱离追兵。')
+    endFight(w, trace, a, enemy, report + ' 下刻用于脱离追兵。')
     note(w, report + ' 下刻用于脱离追兵。', a)
     return
   }
@@ -630,7 +688,7 @@ function encounter(w, a, b, flank = false, contact = '遭遇') {
       recordRoadOutcome(w, pos, a, b, 'loss', w.totals.merchantStolen - beforeTheft)
     }
   }
-  endFight(w, trace, a, b, report + extra)
+  endFight(w, trace, a, enemy, report + extra)
   note(w, report + extra, a)
   return result
 }
@@ -671,6 +729,8 @@ export function tick(w) {
     'careTicks',
     'merchantFights',
     'merchantLosses',
+    'rallies',
+    'jointFights',
     'withdrawals',
     'driven',
     'flanks',
@@ -774,7 +834,16 @@ export function tick(w) {
     if (a.mode === 'hunt' && !waiting.has(a.id)) {
       const target = byId(w, a.job.id)
       if (a.pos === target.pos) {
-        if (target.kind === 'raider') encounter(w, a, target, false, '追击')
+        if (target.kind === 'raider') {
+          const group = meetingPlan(w, waiting)
+          const companion =
+            group?.target === a && [group.lead, group.ally].includes(target)
+              ? target === group.lead
+                ? group.ally
+                : group.lead
+              : null
+          encounter(w, a, target, false, '追击', companion?.pos === target.pos ? companion : null)
+        }
         if (target.sorting) waiting.add(target.id)
         finishHunt(w, a, target)
         waiting.add(a.id)
@@ -789,6 +858,7 @@ export function tick(w) {
     a.ambush =
       loaded(a) || a.intent || a.cooldown || a.recovering || waiting.has(a.id) ? null : ambushPoint(w, a)
   }
+  const joint = meetingPlan(w, waiting)
   const starts = new Map(w.actors.map((a) => [a.id, a.pos]))
   const view = observe(w)
   for (let i = 0; i < n; i++) {
@@ -833,7 +903,20 @@ export function tick(w) {
     escorts.set(m.id, { a, m, start: m.pos, eligible: !a.cooldown })
   }
 
-  const pinned = resolveWithdrawals(w, view, goals, waiting, note)
+  if (joint) {
+    w.totals.rallies++
+    for (const band of [joint.lead, joint.ally]) {
+      band.intent = band.ambush = null
+      band.goal = goals[band.id] = joint.to
+      band.busy = true
+    }
+    note(
+      w,
+      `${joint.lead.name}与${joint.ally.name}向${points[joint.to].name}会合，试图合击${joint.target.name}。`,
+      joint.target,
+    )
+  }
+  const pinned = resolveWithdrawals(w, view, goals, waiting, note, joint)
   awardShifts(w, goals, waiting, note)
   const shifts = w.actors.filter((a) => a.shift)
   const present = new Set(shifts.filter((a) => staffed(a) && !waiting.has(a.id)))
@@ -849,6 +932,19 @@ export function tick(w) {
     if (a.mode === 'hunt' && a.job.id === y) finishHunt(w, a, b)
     if (b.mode === 'hunt' && b.job.id === x) finishHunt(w, b, a)
   }
+  const assistance = contactAlly(joint, enemyPairs)
+  if (assistance) {
+    // An escort interposes on its merchant's contact. Keep that pair in
+    // the same lead/support order as the escort's own contact.
+    const cart = [...escorts.values()].find((e) => e.a === joint.target)?.m
+    for (const actor of [joint.target, cart]) {
+      if (!actor) continue
+      const index = (b) => enemyPairs.findIndex(([a, r]) => a === actor && r === b)
+      const i = index(joint.ally),
+        j = index(joint.lead)
+      if (i >= 0 && i < j) [enemyPairs[i], enemyPairs[j]] = [enemyPairs[j], enemyPairs[i]]
+    }
+  }
   const defense = startDefense(w, enemyPairs, starts)
   // An escort gets first refusal. If it evades, the merchant keeps its
   // ordinary priority so guards on the same contact can still intervene.
@@ -857,7 +953,7 @@ export function tick(w) {
     for (const [m, enemy] of enemyPairs) {
       const e = escorts.get(m.id)
       if (!e?.eligible || enemy.cooldown || enemy.recovering) continue
-      const result = encounter(w, e.a, enemy, false, '护送' + e.m.name)
+      const result = encounter(w, e.a, enemy, false, '护送' + e.m.name, assistance?.(e.a, enemy))
       recordDefense(defense, e.a, enemy, result)
       if (result?.winner === e.a.id) w.totals.blocks++
       else {
@@ -882,6 +978,7 @@ export function tick(w) {
           : starts.get(ally.id) === enemy.pos && starts.get(enemy.id) === ally.pos
             ? '迎面拦截'
             : '野外交锋',
+      assistance?.(ally, enemy),
     )
     recordDefense(defense, ally, enemy, result)
     if (ally.shift && (result?.winner === enemy.id || ally.breakaway)) failed.add(ally)

@@ -132,6 +132,17 @@ export function finishAutomation(w, a) {
     now.supplied - prev.supplied,
   )
   const r = w.battles?.[0]
+  if (r?.tick === w.tick) {
+    if (r.support) {
+      run.joint = (run.joint ?? 0) + 1
+      run.cuts = (run.cuts ?? 0) + Number(r.support.cut)
+      run.jointWins = (run.jointWins ?? 0) + Number(r.plan.outcome === 'win')
+    }
+    if (r.plan.outcome === 'escape') {
+      run.escapes = (run.escapes ?? 0) + 1
+      run.streak = (run.streak ?? 0) + 1
+    } else delete run.streak
+  }
   if (r?.tick === w.tick && r.opening?.result) {
     run.duels = (run.duels ?? 0) + 1
     run.vanguardWins = (run.vanguardWins ?? 0) + Number(r.opening.result === 'win')

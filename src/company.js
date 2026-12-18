@@ -44,6 +44,8 @@ export function createCompany(id, name, pos, kind) {
 // paid positions fight. Equipment still travels with the company.
 export function fightingLine(actor) {
   const limit = actor.morale === 0 ? Math.max(3, actor.lastPaid ?? 0) : actor.units.length
+  if (actor.supportStart != null)
+    return actor.units.filter((u, i) => !u.wounded && (i < limit || i >= actor.supportStart))
   return actor.units.slice(0, limit).filter((u) => !u.wounded)
 }
 
@@ -146,10 +148,12 @@ function basicPlan(a, b, stance, left, right) {
 
   const canEscape = left.scouts > right.scouts || strength >= enemy + 3
   const attackPower = strength + attackBonus(a)
-  if (stance === 'adaptive') {
+  if (stance === 'adaptive' || stance === 'press') {
+    const press = stance === 'press'
     stance = 'guard'
     if (strength < enemy) {
-      if (canEscape) stance = 'avoid'
+      if (press && attackPower >= enemy) stance = 'attack'
+      else if (canEscape) stance = 'avoid'
       else if (attackPower >= enemy) stance = 'attack'
     }
   }
@@ -236,6 +240,7 @@ export function skillStatus(a, skill) {
 
 function mainPlan(a, b, stance, pos, left) {
   const basic = basicPlan(a, b, stance, left, stats(b))
+  if (stance === 'press') stance = 'adaptive'
   const plan = applyKit(a, stance, pos, left, basic)
   const skill = a.skill
   if (!plan.injury || !Object.hasOwn(skillRules, skill)) return plan

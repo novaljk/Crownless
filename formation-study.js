@@ -30,6 +30,7 @@ const copy = (value) => JSON.parse(JSON.stringify(value))
 
 function trial(job, form, delay = 0) {
   const w = createWorld()
+  if (process.argv.includes('--solo')) w.rally = false
   if (!job) w.actors = w.actors.filter((a) => a.kind !== 'player')
   const player = w.actors.find((a) => a.kind === 'player')
   const tag = [job?.name ?? '无玩家', labels[form], delay].join('/')
@@ -154,7 +155,7 @@ for (const job of jobs) {
   }
 }
 console.log(
-  `敌兵记忆${forget ? '关' : '开'} · 第 ${days} 日夜末 · 首刻下令。护商为应变护银秤，其余巡路。增员组先招一人，次刻出发。均照常行动。`,
+  `敌军会合${process.argv.includes('--solo') ? '关' : '开'} · 敌兵记忆${forget ? '关' : '开'} · 第 ${days} 日夜末 · 首刻下令。护商为应变护银秤，其余巡路。增员组先招一人，次刻出发。均照常行动。`,
 )
 console.log(
   '先锋列为实际对决，胜平负只计先锋，伤退为先锋受伤退出，未出只计战报明确记载的无法出阵。伤员夜按夜结后仍负伤计。',

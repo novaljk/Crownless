@@ -1,3 +1,4 @@
+import { responses } from './joint.js'
 import { openingLabel, formationPanel } from './formation-view.js'
 import { plunderPlan } from './plunder.js'
 import { cargoList } from './spoils.js'
@@ -8,7 +9,7 @@ import { terrainAt, terrainNames } from './terrain.js'
 import { policies, waitLimit, lookout, planLeg, hasRouteChoice } from './march.js'
 import { closePass } from './wild.js'
 import { combatSkills } from './combat-skill.js'
-const stances = { guard: '防守', attack: '强攻', avoid: '避战', adaptive: '应变' }
+const stances = { guard: '防守', attack: '强攻', avoid: '避战', adaptive: '应变', press: '求胜' }
 const advice = {
   fast: '照最短路走。敌人也会移动，红圈是下一刻可能被拦的路点。',
   detour: '多走不超过两步就绕开红圈，否则直行。选定绕路后不折返。',
@@ -82,7 +83,28 @@ function warning(a, b, path, btn, manual) {
     }
   }
   if (path.length && !pos) return ''
-  return `<div class="warning"><span>${path.length ? (offroad ? '若被追击 · ' : '沿线 · ') + '第 ' + Math.max(1, step) + ' 步可能遇敌' : '附近敌情'} · ${b.name}</span>${btn('查看敌旗','entity',b.id)}<span>接战预估 · ${forecast(a, b, pos)}</span></div>${manual && pos ? formationPanel(a, btn, b, pos) : ''}`
+  return `<div class="warning"><span>${path.length ? (offroad ? '若被追击 · ' : '沿线 · ') + '第 ' + Math.max(1, step) + ' 步可能遇敌' : '附近敌情'} · ${b.name}</span>${btn('查看敌旗', 'entity', b.id)}<span>接战预估 · ${forecast(a, b, pos)}</span></div>${manual && pos ? formationPanel(a, btn, b, pos) : ''}`
+}
+export function formationComparison(j) {
+  const result = (plan) =>
+    `${plan.strength}∶${plan.enemy} ${{ win: '胜', loss: '败', escape: '脱离' }[plan.outcome]}${plan.injury || plan.opening?.injury ? ' · 有伤' : ''}`
+  return `${j.cut ? '' : '▶ '}全队 ${result(j.hold)}　${j.cut ? '▶ ' : ''}截援 ${j.split ? result(j.split) : '无可派斥候'}`
+}
+function responsePanel(a, btn, joint) {
+  const order = a.response ?? 'hold'
+  const switches = Object.entries(responses)
+    .map(([k, v]) => btn(v, 'response', k, k === order ? 'active' : ''))
+    .join('')
+  const policy =
+    '两匪见到至少四人可战、单独难敌的队伍，可能会合。截援派一名实战最少的斥候牵制援兵，主阵少一人，他不获实战。择机只在全队无法无伤取胜、分兵可无伤胜时截援。'
+  let text = ''
+  if (joint) {
+    const { lead, ally, to, combined, cut, detachment } = joint
+    text = `<div class="warning"><strong>${points[to].name} · 可能合击</strong><span>${lead.name}主攻，${ally.name}可增援 ${combined.supportIndices.length} 人。要两队都接触才合击。若抢先截住一队，可拆散敌阵。预估不含额外赏金。</span>
+ <span>${!cut ? '▶ ' : ''}全队 · ${forecast(a, combined, to)}</span>
+ <span>${cut ? '▶ ' : ''}截援 · ${detachment ? forecast(detachment, lead, to) : '需至少三人可战且有斥候，本次全队迎战'}</span></div>`
+  }
+  return `<h3>应对合击 · ${responses[order]}</h3>${text}<div class="chips">${switches}</div><p>${policy}</p>`
 }
 function roadPanel(a, view, btn) {
   const { to, leg, enemies, active, manual } = view
@@ -115,7 +137,8 @@ function roadPanel(a, view, btn) {
         .join('')}</div>
       ${btn((a.lossOnly && policy !== 'fast' ? '☑' : '☐') + ' 只避受伤风险', 'lossOnly', '', a.lossOnly && policy !== 'fast' ? 'active' : '', policy === 'fast')}</div>
       <p>${terrain.length ? terrain.join('、') + ' · ' : ''}${info}</p>
+      ${view.joint ? responsePanel(a, btn, view.joint) + '<h3>若分开接战</h3>' : ''}
       ${enemies.map((b) => warning(a, b, path, btn, manual)).join('')}
       ${a.lossOnly && policy !== 'fast' ? '<p>预计能无伤取胜或成功避战的敌队不触发绕路和等待。</p>' : ''}`
 }
-export { forecast, travelView, roadPanel, stances }
+export { responsePanel, forecast, travelView, roadPanel, stances }

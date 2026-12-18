@@ -32,8 +32,8 @@ function army(a, front, body, opening, lead, escape) {
     })),
   }
 }
-function beginFight(w, a, b, pos, flank, contact) {
-  const front = (flank && flankForce(a)) || a
+function beginFight(w, a, b, pos, flank, contact, detached) {
+  const front = detached || (flank && flankForce(a)) || a
   const plan = previewBattle(front, b, a.stance, pos)
   const { opening } = plan
   const body = mainBody(front, opening)
@@ -48,8 +48,8 @@ function beginFight(w, a, b, pos, flank, contact) {
       : skillStatus(body, selected).reason ||
         (plan.tactic
           ? '器械优先'
-          : !['attack', 'adaptive'].includes(a.stance)
-            ? '姿态未选应变或强攻'
+          : !['attack', 'adaptive', 'press'].includes(a.stance)
+            ? '姿态未选应变、求胜或强攻'
             : plan.stance !== 'attack' && plan.outcome !== 'loss'
               ? '无需强攻'
               : selected === 'rotate'
@@ -65,7 +65,7 @@ function beginFight(w, a, b, pos, flank, contact) {
       pos,
       enemy: b.id,
       contact,
-      flank: front !== a,
+      flank: !!flank && front !== a,
       order: a.stance,
       formation: fieldOrder(a, pos),
       automatic: a.formation === 'orders',

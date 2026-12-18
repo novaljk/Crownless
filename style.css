@@ -245,6 +245,28 @@
   font-size: 13px;
   padding: 5px 1px;
 }
+.support-scene {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  border-radius: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #fight .reserves {
+    animation: join-army 0.8s ease-out both;
+  }
+  @keyframes join-army {
+    from {
+      transform: translateX(14px);
+      opacity: 0.3;
+    }
+    to {
+      transform: translateX(0);
+      opacity: 1;
+    }
+  }
+}
+#fight:has(.support-scene),
 #fight:has(.vg-scene) {
   max-height: 100%;
   overflow-y: auto;

@@ -23,7 +23,14 @@ import { patrolBrief, patrolPanel, roadDefense } from './patrol-view.js'
 import { rankRelief } from './relief.js'
 import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
-import { forecast, travelView, roadPanel, stances } from './road-view.js'
+import {
+  formationComparison,
+  responsePanel,
+  forecast,
+  travelView,
+  roadPanel,
+  stances,
+} from './road-view.js'
 import { tacticPanel, ground } from './kit-view.js'
 import { lastRetreat, flankPanel, flankForecast } from './pursuit-view.js'
 import { rankNeeds } from './dispatch.js'
@@ -234,7 +241,7 @@ function watchPanel(a, pos) {
    ${w.tick - w.raids?.[pos]?.tick < 28 && (w.raids[pos].name === a.name || !w.roadOutcomes?.some((e) => e.tick === w.raids[pos].tick && e.pos === pos && e.outcome === 'loss')) ? '<p class="bad">' + time(w.raids[pos].tick) + ' · ' + w.raids[pos].name + '载货途经此处战败。</p>' : ''}
    <h3>${ground(a, pos)}</h3>
    <p>蓝绿点至少半数过点时有护卫，橙点落单居多。商匪对穿时，同到一格也可能漏防。</p>
-   ${threats.map((b) => `<p>${b.name}距此一步内 · ${forecast(a, b, pos)}</p>`).join('')}
+   ${threats.map((b) => `<p>${b.name}距此一步内 · 单队 · ${forecast(a, b, pos)}</p>`).join('')}
    <p>优先接敌，每日薪饷 ${a.units.length} G。自由驻守只收战利品和悬赏。</p>
    ${shiftPanel(a, pos, assigned)}</div>`
 }
@@ -293,7 +300,7 @@ function activePlan(a) {
       a.mode === 'patrol'
         ? w.actors
             .filter((b) => b.kind === 'raider' && !b.recovering)
-            .map((b) => `<p>${b.name} · 全队接战 · ${forecast(a, b, b.pos)}</p>`)
+            .map((b) => `<p>${b.name} · 若单独接战 · ${forecast(a, b, b.pos)}</p>`)
             .join('')
         : ''
     }
@@ -329,6 +336,7 @@ function plan(a, risks) {
     guard: '同等战力可守胜，败方一人受伤。',
     attack: `战力加 ${attackBonus(a)}，取胜也有一人受伤。`,
     avoid: '斥候更多或战力高出 3 可脱离，耗一刻。否则减 1 迎战。',
+    press: '能守则守，否则强攻能赢就打，接受伤休。仍不敌才尝试脱离。',
     adaptive: '能守则守，否则优先脱离，必要时强攻取胜。脱离后由在场守军或商队接敌。',
   }
   return `<div class="sub"><h1>${state(a)}</h1>${btn('定位本团', 'entity', 'us')}</div>
@@ -357,6 +365,7 @@ function plan(a, risks) {
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
       .join('')}</div><p>${stance[a.stance]}</p>
+    ${responsePanel(a, btn)}
     ${formationPanel(a, btn)}
     ${skillPanel(a, btn)}
     ${carePanel(w, a, btn)}
@@ -523,7 +532,7 @@ function actors(a, risks) {
     }
     ${
       b.kind === 'raider'
-        ? `<h3>接战预估 · 相距 ${route(a.pos, b.pos).length} 步</h3>
+        ? `${responsePanel(a, btn, travelView(w, a).joint)}<h3>单队接战预估 · 相距 ${route(a.pos, b.pos).length} 步</h3>
  <div class="chips">${Object.entries(stances)
    .map(([k, v]) => btn(v, 'stance', k, a.stance === k ? 'active' : ''))
    .join('')}</div>
@@ -545,6 +554,7 @@ function actors(a, risks) {
       .join('')
   )
 }
+
 let chosen = null,
   reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 let shown = null,
@@ -557,12 +567,15 @@ function showBattle(r, replay = false) {
     box.innerHTML = ''
     return
   }
+  box.dataset.start = w.tick
   box.hidden = false
   box.innerHTML = banner(r, btn, !reduced)
   if (replay) box.scrollIntoView({ block: 'center' })
   hideTimer = setTimeout(() => showBattle(null), replay ? 8000 : r.opening?.result ? 5500 : 3900)
 }
 function lastBattle() {
+  const box = el('fight')
+  if (!box.hidden && w.tick - Number(box.dataset.start) > 3) showBattle(null)
   const r = w.battles?.[0]
   if (r !== shown) {
     shown = r
@@ -623,6 +636,8 @@ function draw() {
             '</div></div>'
           : '') + automationView(w)
       : ''
+  if (on?.mode === 'patrol' && on.streak >= 3)
+    el('automation').innerHTML += btn('查看战阵合练', 'tab', 'mastery')
   if (opened) el('automation').querySelector('details')?.setAttribute('open', '')
   el('quick').innerHTML =
     !on && a.mode === 'rest' && !a.errand
@@ -639,6 +654,27 @@ function draw() {
     : '<strong>你是无冠战团的队长。</strong> 卫士和斥候与你一同驻扎在灰石城。点空地选目的地，或接一单生意。'
   if (!report && w.tick) el('report').textContent = '无冠战团 · ' + state(a) + ' · ' + landing(a)
 
+  if (view.joint)
+    el('report').innerHTML +=
+      '<div class="sub"><strong class="bad">' +
+      '可能合击 · ' +
+      points[view.joint.to].name +
+      '<br>' +
+      formationComparison(view.joint) +
+      '</strong>' +
+      btn('调整截援', 'tab', 'combat') +
+      '</div>'
+  if (on?.mode === 'patrol' && on.streak >= 3)
+    el('report').innerHTML +=
+      '<div class="sub"><span>连续脱离 ' +
+      on.streak +
+      ' 次 · 主阵未获实战<br>保留巡路 · 当前' +
+      stances[a.stance] +
+      '</span>' +
+      (a.stance === 'adaptive'
+        ? btn('改用求胜 · 强攻能赢就打，可能受伤', 'stance', 'press')
+        : btn('查看战阵合练', 'tab', 'mastery')) +
+      '</div>'
   lastBattle()
   const recent = w.battles?.[0]
   if (recent?.unlocked && w.tick - recent.tick <= 3)
@@ -1079,6 +1115,7 @@ function start() {
       case 'skill':
       case 'care':
       case 'tactic':
+      case 'response':
       case 'flank':
       case 'routing':
       case 'stance':

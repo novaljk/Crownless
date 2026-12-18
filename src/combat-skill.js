@@ -20,9 +20,9 @@ export function skillPanel(a, btn) {
   const hint =
     selected === 'none'
       ? '可提前选定一项，靠实战解锁。'
-      : a.stance === 'adaptive' || a.stance === 'attack'
+      : a.stance === 'adaptive' || a.stance === 'press' || a.stance === 'attack'
         ? '两人参战且符合条件时自动使用，器械优先。'
-        : '当前姿态不会发动。请选应变或强攻。'
+        : '当前姿态不会发动。请选应变、求胜或强攻。'
   return `<h3>战技 · ${combatSkills[selected]}</h3>
     <div class="chips">${buttons}</div>
     <p><strong>卫士 · ${readiness('rotate')}</strong>　强攻胜少夺 4 G，卫士只伤休 1 日。可夺不足 4 G 不用。<br>

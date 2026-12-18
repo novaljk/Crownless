@@ -1,13 +1,13 @@
 import { battle, fightingLine } from './company.js'
 
-export function flankForce(a) {
+export function flankForce(a, role = 'guard') {
   // Establish eligibility before removing anyone. Otherwise an unpaid
   // reserve could slide into the vacant place and fight for free.
   const line = fightingLine(a)
   if (line.length < 3) return null
   let flank = null
   for (const unit of line) {
-    if (unit.role === 'guard' && (!flank || unit.xp <= flank.xp)) flank = unit
+    if (unit.role === role && (!flank || unit.xp <= flank.xp)) flank = unit
   }
   if (!flank) return null
   // The wounded stay behind but still need care during an assault.

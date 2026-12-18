@@ -22,12 +22,12 @@ function observe(w) {
   return { tick: w.tick, actors }
 }
 
-function resolveWithdrawals(w, view, goals, waiting, note) {
+function resolveWithdrawals(w, view, goals, waiting, note, joint) {
   if (!view) return null
   const p = w.actors.find((a) => a.kind === 'player')
   let pinned = null
   for (const r of w.actors) {
-    if (r.mode !== 'raid' || waiting.has(r.id)) continue
+    if (r === joint?.lead || r === joint?.ally || r.mode !== 'raid' || waiting.has(r.id)) continue
     const move = withdrawal(view, r, goals[r.id], waiting)
     if (!move) continue
     const driven = p && move.threats.includes(p.id)

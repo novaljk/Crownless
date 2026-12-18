@@ -130,6 +130,9 @@ export function absenceView(data, w) {
     .filter((k) => !start.fieldWins?.[k] && end.fieldWins[k])
     .map((k) => terrainNames[k])
   if (unlocks.length) lines.push('<strong>' + unlocks.join('、') + '首胜 · 可设置按地形布阵</strong>')
+  if (delta('escapes')) result.push('脱离 ' + delta('escapes') + ' 次')
+  if (delta('playerJoint'))
+    result.push('遭合击 ' + delta('playerJoint') + ' 次，截援 ' + delta('playerCuts') + ' 次')
   if (delta('duels'))
     lines.push(
       '前哨 ' +

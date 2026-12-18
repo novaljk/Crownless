@@ -1,3 +1,4 @@
+import { meetingPlan, jointPlan } from './joint.js'
 import { towns, points } from './map.js'
 import { chooseRoute, contactPoints, scoutsSee } from './routing.js'
 import { previewBattle } from './company.js'
@@ -31,7 +32,31 @@ function lookout(w, a, project = true) {
     }
     if (risk) risks.push(b)
   }
-  return { hazards: [...hazards], lossHazards: [...losses], enemies, risks }
+  let joint = null
+  if (observer.kind === 'player' && enemies.length >= 2 && w.rally !== false) {
+    // In town show the risk of leaving the walls, not of resting inside.
+    const target =
+      project && observer.mode === 'rest' && towns[observer.pos]
+        ? { ...observer, mode: 'move' }
+        : observer
+    const forecast = meetingPlan({ actors: world.actors.map((u) => (u.id === target.id ? target : u)) })
+    if (
+      forecast?.target === target &&
+      enemies.includes(forecast.lead) &&
+      enemies.includes(forecast.ally)
+    ) {
+      const { lead, ally, to } = forecast
+      const plan = jointPlan(target, lead, ally, to)
+      joint = { ...forecast, ...plan }
+      const choice = plan.cut ? plan.split : plan.hold
+      if (choice.outcome === 'loss') losses.add(to)
+      if (!onlyCostly || choice.outcome === 'loss' || choice.injury || choice.opening?.injury) {
+        hazards.add(to)
+        for (const b of [lead, ally]) if (!risks.includes(b)) risks.push(b)
+      }
+    }
+  }
+  return { hazards: [...hazards], lossHazards: [...losses], enemies, risks, ...(joint ? { joint } : {}) }
 }
 
 function planLeg(a, to, hazards, policy = a.routing ?? 'fast') {

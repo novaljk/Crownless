@@ -7,9 +7,10 @@ function current(a) {
   if (a.stance === 'attack' || (k === 'line' && a.stance === 'avoid')) return '当前姿态不使用此战术'
   if (tacticBonus(a, k, 'pass') === null)
     return '需两人就绪，包括一名' + (k === 'line' ? '卫士' : '斥候')
-  const effect = k === 'line'
-    ? '能免伤取胜时列阵，保留悬赏，放弃夺金和追缴'
-    : '能免伤时撤离，多用一刻，会丢下雇主并失守'
+  const effect =
+    k === 'line'
+      ? '能免伤取胜时列阵，保留悬赏，放弃夺金和追缴'
+      : '能免伤时撤离，多用一刻，会丢下雇主并失守'
   if (a.kit) return effect
   return effect + (a.kitMax ? '。待自动整备，暂按原姿态接敌' : '。尚无器械，需先整备')
 }
@@ -29,7 +30,7 @@ function tacticPanel(w, a, btn, detail = false) {
         `<tr><td>${terrainNames[k]}</td><td>${bonusText(a, 'line', k)}</td><td>${bonusText(a, 'screen', k)}</td></tr>`,
     )
     .join('')}</table>
-  <p>列阵限防守或应变，掩护限非强攻。两人就绪且对应兵种在场，参战满 10 次的卫士或斥候让对应效果再加 1，已计入上表。仅在能免去受伤时用 1 次。</p>
+  <p>列阵限防守、应变或求胜，掩护限非强攻。两人就绪且对应兵种在场，参战满 10 次的卫士或斥候让对应效果再加 1，已计入上表。仅在能免去受伤时用 1 次。</p>
   ${btn(reason || `花 ${price} G 购工具整备 · ${uses} 次`, 'equip', a.pos, 'wide gold', !!reason)}
   <p>手动整备花一刻，结束当前安排。只用新买的工具，保留随身货物。</p>
   <h3>自动补给 · 工具限价</h3>

@@ -19,7 +19,7 @@ const arms = {
 }
 
 function fighter(u, wounded) {
-  return `<g class="vg-unit" stroke="${ink}" stroke-linejoin="round" stroke-width="1.4">
+  return `<g class="vg-unit" ${u.support ? 'color="#ce7828"' : ''} stroke="${ink}" stroke-linejoin="round" stroke-width="1.4">
   <title>${escape(u.name)}${wounded ? '伤休' + wounded + '日' : ''}</title>
   <ellipse cy="1" rx="13" ry="2.5" fill="#372f23" opacity=".32" stroke="none"/>
   <g class="${wounded ? 'vg-hurt' : ''}">
