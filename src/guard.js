@@ -1,4 +1,5 @@
 import { stats } from './company.js'
+import { rewardFor } from './bounty.js'
 import { bond, contractOffer } from './contracts.js'
 import { distance } from './freight.js'
 import { route, towns } from './map.js'
@@ -23,7 +24,7 @@ export function guardPost(w, a) {
     const enemy = stats(b)
     if (!enemy.ready) continue
     // A nearby attainable bounty takes precedence over a new shift.
-    if (gap <= 2 && enemy.power <= power && w.bounties[b.id]?.amount > 0) return null
+    if (gap <= 2 && enemy.power <= power && rewardFor(w.bounties[b.id], a) > 0) return null
     enemies.push({ pos: b.pos, power: enemy.power })
   }
 

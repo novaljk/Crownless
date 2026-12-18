@@ -86,7 +86,7 @@ test('escort pay transfers only on loaded travel, not while loading', () => {
   assert.equal(a.pos, m.pos)
 })
 
-test('defeat creates one funded bounty. A guard can claim it once', () => {
+test('the sole victim recovers spoils but the bounty is returned to the market', () => {
   const w = createWorld()
   const [a, , , , r] = w.actors
   w.actors = [a, r]
@@ -103,7 +103,8 @@ test('defeat creates one funded bounty. A guard can claim it once', () => {
   command(w, { type: 'stance', value: 'attack' })
   tick(w)
   assert.equal(w.bounties[r.id], undefined)
-  assert.equal(w.totals.rewards, 18)
+  assert.equal(w.totals.rewards, 0)
+  assert.equal(w.totals.bountyReturned, 18)
   assert.equal(money(w), initial)
 })
 

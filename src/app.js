@@ -7,6 +7,7 @@ import { towns, points, route } from './map.js'
 import { render } from './chart.js'
 import { fightingLine, stats, roles, maxUnits, attackBonus } from './company.js'
 import { carePanel } from './care-view.js'
+import { bountyPanel, bountyLabel } from './bounty-view.js'
 import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
 import { forecast, travelView, roadPanel, stances } from './road-view.js'
@@ -312,6 +313,7 @@ function plan(a) {
     <p>点城镇看行情，点旗帜追踪或护送，点路上圆点查货流和驻守。${a.shift ? `现在改派会损失 ${bond} G 押金。` : ''}</p>
     <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
     ${btn(modes.contract, 'mode', 'contract', a.mode === 'contract' ? 'wide active' : 'wide', a.mode === 'contract')}
+    ${bountyPanel(w, a, btn, true)}
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
       .join('')}</div><p>${stance[a.stance]}</p>
@@ -387,6 +389,7 @@ function team(a) {
   ${
     past
       ? `<div class="sub"><h3>近 ${past.days} 日收支</h3><strong class="${past.cash < 0 ? 'bad' : 'good'}">${past.cash > 0 ? '+' : ''}${past.cash} G</strong></div>
+   ${past.combat ? `<p>领赏 ${past.combat.rewards} · 缴获现钱 ${past.combat.captured} · 变卖缴获 ${past.combat.spoils}<br>战败损失现钱 ${past.combat.lost} · 用药 ${past.combat.medicine}</p>` : ''}
    <p>驻守费 ${past.watch} · 押金损失 ${past.lost} · 护卫费 ${past.fees}<br>发薪 ${past.paid} · 未付 ${past.unpaid}。计入未退押金和各仓现钱，货物未折价。只用随身资金发薪。</p>`
       : ''
   }
@@ -423,13 +426,14 @@ function nearby(a) {
 function actors(a) {
   const b = w.actors.find((v) => v.id === focus) ?? a
   return (
+    bountyPanel(w, a, btn) +
     `<h1>路上的旗帜</h1><p>全境被劫 ${w.totals.stolen ?? 0} 件 · 夺回 ${w.totals.recovered ?? 0} · 销赃 ${w.totals.fenced ?? 0} · 在逃 ${w.actors.filter((o) => o.kind === 'raider').reduce((n, o) => n + load(o), 0)}</p>` +
     w.actors
       .map(
         (
           o,
         ) => `<div class="row"><span class="${o.kind === 'raider' ? 'bad' : ''}">${o.name}<br><span class="muted">${points[o.pos].name} · 战力 ${stats(o).power}</span></span>
-    ${btn(w.bounties[o.id] ? '赏 ' + w.bounties[o.id].amount + ' G' : '查看', 'entity', o.id, b.id === o.id ? 'active' : '')}</div>`,
+    ${btn(bountyLabel(w, a, o), 'entity', o.id, b.id === o.id ? 'active' : '')}</div>`,
       )
       .join('') +
     `<div class="card"><h2>${b.name}</h2><p>${state(b)} · 载货 ${load(b)}/${b.capacity} · 斥候 ${stats(b).scouts}</p>
@@ -710,6 +714,9 @@ function start() {
       case 'standDown':
       case 'recall':
         command(w, { type: act, id: Number(id) })
+        break
+      case 'bountyFirst':
+        command(w, { type: act, value: !p().bountyFirst })
         break
       case 'reserveDuty':
         command(w, { type: act, value: !p().reserveDuty })

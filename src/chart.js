@@ -1,4 +1,5 @@
 import { trafficAt } from './traffic.js'
+import { rewardFor } from './bounty.js'
 import { towns, roads, points, route } from './map.js'
 import { terrainNames, terrainAt } from './terrain.js'
 import { goods } from './market.js'
@@ -116,17 +117,25 @@ export function render(w, focus, actorId, view) {
       const dy = towns[id] ? -39 : -21
       const loot = a.kind === 'raider' && Object.values(a.cargo).reduce((n, x) => n + x, 0)
       const moved = a.retreat?.tick === w.tick
-      const badge = a.shift
-        ? a.shift.served + '/4'
-        : loot
-          ? '货' + loot
-          : moved
-            ? a.retreat.from === a.pos
-              ? '留城'
-              : '撤伏'
-            : ''
+      const order = w.bounties[a.id]
+      const bounty =
+        order && !(order.through <= w.tick)
+          ? rewardFor(order, { id: 'us' })
+            ? '赏' + order.amount
+            : '追缴'
+          : ''
+      const badge =
+        (a.shift
+          ? a.shift.served + '/4'
+          : loot
+            ? '货' + loot
+            : moved
+              ? a.retreat.from === a.pos
+                ? '留城'
+                : '撤伏'
+              : '') || bounty
       const dx = (id === 'iron-pine-1' ? -32 : 0) + (i - (group.length - 1) / 2) * 32
-      chart += `<g role="button" tabindex="0" transform="translate(${x + dx} ${y + dy})" data-act="entity" data-id="${a.id}" aria-label="${a.name}"><title>${a.name} · ${name}</title>
+      chart += `<g role="button" tabindex="0" transform="translate(${x + dx} ${y + dy})" data-act="entity" data-id="${a.id}" aria-label="${a.name}"><title>${a.name} · ${name}${bounty ? ' · ' + bounty : ''}</title>
       <path class="rim" d="M-14 -15H14V7L0 17 -14 7Z" fill="${colors[a.kind]}" stroke="#fff2c7" stroke-width="2"/>
       ${badge ? `<rect x="-15" y="-29" width="30" height="15" rx="4" fill="#233836" stroke="#ffde8b"/><text fill="#ffde8b" font-size="12" text-anchor="middle" y="-18">${badge}</text>` : ''}
       <text y="6" font-size="16" font-weight="bold" fill="${a.id === 'us' ? '#352814' : 'white'}" text-anchor="middle">${a.id === 'us' ? '我' : a.name[0]}</text></g>`

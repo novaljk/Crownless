@@ -90,7 +90,10 @@ export function sellSpoils(w, a, note) {
   } else {
     a.salvage[good] -= moved
     if (!loaded({ cargo: a.salvage })) a.salvage = null
-    if (a.kind === 'player') w.totals.playerSales += moved
+    if (a.kind === 'player') {
+      w.totals.playerSales += moved
+      w.totals.spoilsIncome = (w.totals.spoilsIncome ?? 0) + income
+    }
   }
   note(
     w,

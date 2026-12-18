@@ -1,4 +1,6 @@
 import { raidTarget } from './raids.js'
+import { reportDefeat, settleBounty, advanceBounties, rewardFor } from './bounty.js'
+import { bestBounty } from './quarry.js'
 import { carePolicies, careCaps, carePlan, treatmentQuote, treat } from './care.js'
 import { flankBattle } from './flank.js'
 import { flankPolicies, observe, resolveWithdrawals } from './pursuit.js'
@@ -65,10 +67,17 @@ export function createWorld() {
     bounties: {},
     worked: {},
     totals: {
+      bountyFunded: 0,
+      bountyReturned: 0,
+      bountyExpired: 0,
+      bountyShared: 0,
       woundedFights: 0,
       woundedLosses: 0,
       treatments: 0,
       herbSpent: 0,
+      capturedGold: 0,
+      lostGold: 0,
+      spoilsIncome: 0,
       careTicks: 0,
       merchantFights: 0,
       merchantLosses: 0,
@@ -125,6 +134,11 @@ export function command(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'bountyFirst' && typeof cmd.value === 'boolean') {
+    a.bountyFirst = cmd.value
+    if (!cmd.value) delete a.quarry
+    return true
+  }
   if (type === 'care' && typeof cmd.value === 'string' && Object.hasOwn(carePolicies, cmd.value)) {
     if (a.care === cmd.value) return true
     a.care = cmd.value
@@ -254,6 +268,7 @@ export function command(w, cmd) {
     cancelShift(w, a, note)
   a.bid = null
   a.haul = a.salvage = null
+  delete a.quarry
   a.tending = false
   if (type !== 'trade') a.packing = 0
   a.leg = null
@@ -447,6 +462,13 @@ function plan(w, a) {
   if (a.mode === 'escort') return byId(w, a.job.id).pos
   if (a.mode === 'rest') return null
   // Intercept laden raiders while they sort cargo. Signed watches stay put.
+  if (a.mode === 'patrol' && a.kind === 'player' && a.bountyFirst) {
+    const target = bestBounty(w, a, w.tick)
+    if (target) {
+      a.quarry = { id: target.id, issuedAt: w.bounties[target.id].issuedAt }
+      return target.pos
+    }
+  }
   if (a.mode === 'patrol' && !a.cooldown) {
     const targets = w.actors.filter(
       (b) =>
@@ -476,7 +498,7 @@ function plan(w, a) {
         b.kind === 'raider' &&
         !b.cooldown &&
         !(b.recovering && towns[b.pos]) &&
-        (w.bounties[b.id] || distance[a.pos][b.pos] <= view),
+        ((!a.bountyFirst && rewardFor(w.bounties[b.id], a) > 0) || distance[a.pos][b.pos] <= view),
     )
     if (!a.cooldown && marks.length)
       return nearest(
@@ -496,6 +518,7 @@ function encounter(w, a, b, flank = false) {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
   if (!stats(a).ready || !stats(b).ready) return
   const before = stats(a).wounded
+  const startCash = a.cash
   const pos = fieldPoint(a.pos, b.pos)
   const day = Math.ceil(w.tick / 4)
   const interception = flank && flankBattle(a, b, a.stance, pos, day)
@@ -527,6 +550,8 @@ function encounter(w, a, b, flank = false) {
       w.totals.woundedFights++
       if (winner === b.id) w.totals.woundedLosses++
     }
+    if (winner === a.id) w.totals.capturedGold += a.cash - startCash
+    else w.totals.lostGold += startCash - a.cash
     w.totals.injuries += stats(a).wounded - before
     if (winner === b.id) w.totals.losses++
   }
@@ -536,14 +561,7 @@ function encounter(w, a, b, flank = false) {
   let extra = ''
   if (winner === a.id) {
     if (a.id === 'us') w.totals.playerWins++
-    if (w.bounties[b.id]) {
-      const { amount } = w.bounties[b.id]
-      a.cash += amount
-      delete w.bounties[b.id]
-      w.totals.rewards += amount
-      if (a.id === 'us') w.totals.playerRewards += amount
-      extra = ' 领赏 ' + amount + ' G。'
-    }
+    extra = settleBounty(w, a, b)
     if (result.tactic !== 'line') extra += reclaim(w, a, b)
   } else {
     if (loaded(a)) {
@@ -551,14 +569,7 @@ function encounter(w, a, b, flank = false) {
       w.raids[towns[a.pos] ? b.pos : a.pos] = { tick: w.tick, name: a.name }
     }
     delay(w, a)
-    if (!w.bounties[b.id]) {
-      const source = nearest(a.pos, locations)
-      if (w.markets[source].cash >= 18) {
-        w.markets[source].cash -= 18
-        w.bounties[b.id] = { source, amount: 18 }
-        extra = ' ' + towns[source].name + '悬赏 18 G。'
-      }
-    }
+    extra = reportDefeat(w, a, b, pos)
     extra += seize(w, a, b)
   }
   note(w, report + extra, a)
@@ -583,10 +594,16 @@ export function tick(w) {
   w.tick++
   // Keep old local saves usable as new counters are added.
   for (const key of [
+    'bountyReturned',
+    'bountyExpired',
+    'bountyShared',
     'woundedFights',
     'woundedLosses',
     'treatments',
     'herbSpent',
+    'capturedGold',
+    'lostGold',
+    'spoilsIncome',
     'careTicks',
     'merchantFights',
     'merchantLosses',
@@ -624,6 +641,11 @@ export function tick(w) {
     'escapes',
   ])
     w.totals[key] ??= 0
+  w.totals.bountyFunded ??=
+    w.totals.rewards +
+    w.totals.bountyReturned +
+    Object.values(w.bounties).reduce((n, b) => n + b.amount, 0)
+  advanceBounties(w, note)
   const goals = {}
   const n = w.orderSize
   // All decisions use the same cooldown snapshot. A shift in who bids first
@@ -641,8 +663,10 @@ export function tick(w) {
   const onErrand = new Set(w.actors.filter((a) => a.errand).map((a) => a.id))
   for (const a of w.actors) {
     if (a.tending) a.tending = false
+    if (a.quarry) delete a.quarry
     if (a.sorting > 0) {
       a.sorting--
+      a.sortingAt = w.tick
       a.busy = true
       waiting.add(a.id)
     }
@@ -823,5 +847,7 @@ export function tick(w) {
     player.goal = null
     note(w, '伤员全部归队，下刻恢复原令。', player)
   }
+  if (player?.quarry && w.bounties[player.quarry.id]?.issuedAt !== player.quarry.issuedAt)
+    delete player.quarry
   return w
 }

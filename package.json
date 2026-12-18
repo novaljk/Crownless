@@ -15,6 +15,7 @@
     "tactics": "node tactics-study.js",
     "pursuit": "node pursuit-study.js",
     "care": "node care-study.js",
+    "bounty": "node bounty-study.js",
     "simulate": "node simulate.js"
   }
 }
