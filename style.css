@@ -369,6 +369,31 @@
 .cut-switches button {
   flex: 1 0 42%;
 }
+.step-panel, .step-history {
+  border-left: 3px solid #7dcfc1;
+  background: #152e2c;
+  padding: 8px 10px;
+  margin: 7px 0;
+  line-height: 1.55;
+}
+.step-history summary {
+  padding: 5px 0;
+  color: #ffe2a3;
+  cursor: pointer;
+}
+.step-trail { color: #92ead6; }
+.step-locate {
+  float: right;
+  margin: 0 0 3px 6px;
+}
+.step-panel .chips {
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.step-panel .chips button {
+  flex: 1 1 150px;
+  padding: 6px;
+}
 .cut-orders {
   background: #132323;
   border: 1px solid #405950;

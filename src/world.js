@@ -1,3 +1,4 @@
+import { withOrders, patrolChoice, redirectPatrol, followPatrol } from './patrol.js'
 import { orderRebuild, cancelRebuild, rebuildTurn, afterLoss } from './rebuild.js'
 import { rematch, decisiveHire } from './rematch.js'
 import { holdDeparture, convoyOrders, decideCover, resolveCover } from './cover.js'
@@ -31,7 +32,7 @@ import { createMarkets, goods, quote, trade, produce } from './market.js'
 import { createCompany, stats, recruit, roles, battle, upkeep } from './company.js'
 
 import { distance, marketTurn, configureSupply, considerSupply, sendAid } from './freight.js'
-import { policies, hasRouteChoice, travelStep } from './march.js'
+import { policies, hasRouteChoice, travelStep, lookout } from './march.js'
 export { proposal, requests } from './freight.js'
 const locations = Object.keys(towns)
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0)
@@ -170,6 +171,25 @@ function applyCommand(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'sidestep' && typeof cmd.value === 'boolean') {
+    a.sidestep = cmd.value
+    return true
+  }
+  if (type === 'stepOnce') {
+    if (to === null) {
+      delete a.stepOnce
+      return true
+    }
+    if (cmd.tick !== w.tick + 1) return false
+    const pick = patrolPreview(w)
+    if (
+      !pick ||
+      (to !== 'stand' && !pick.options.includes(to) && !pick.alternatives.some((o) => o.id === to))
+    )
+      return false
+    a.stepOnce = { tick: cmd.tick, to, lead: pick.lead, ally: pick.ally }
+    return true
+  }
   if (type === 'rebuild') return orderRebuild(w, a, cmd, note)
   if (type === 'coverOnce') {
     if (id === null) {
@@ -350,6 +370,7 @@ function applyCommand(w, cmd) {
   a.bid = null
   if (a.rebuild || a.afterLoss) note(w, '改派撤销补员，未扣招募费。', a)
   cancelRebuild(a)
+  delete a.stepOnce
   a.haul = a.salvage = null
   delete a.quarry
   delete a.relief
@@ -432,7 +453,7 @@ function manageRoster(w, a) {
   return { goal: null }
 }
 
-function plan(w, a, relief) {
+function plan(w, a, relief, march) {
   a.bid = null
   a.haul = null
   if (a.shift) return a.shift.pos
@@ -549,6 +570,7 @@ function plan(w, a, relief) {
   if (a.mode === 'hunt') return byId(w, a.job.id)?.pos
   if (a.mode === 'escort') return byId(w, a.job.id).pos
   if (a.mode === 'rest') return null
+  if (a.mode === 'patrol' && a.kind === 'player') march.patrol = true
   if (relief && a.kind === 'player' && a.mode === 'patrol') {
     a.relief = relief
     w.totals.reliefTicks++
@@ -607,7 +629,7 @@ function plan(w, a, relief) {
   return circuit[a.waypoint]
 }
 
-function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, escorted) {
+function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, escorted, temporary) {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
   if (!stats(a).ready || !stats(b).ready) return
   const before = stats(a).wounded
@@ -622,6 +644,7 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, es
   const front = joint?.cut ? joint.front : a
   const trace =
     a.id === 'us' ? beginFight(w, orders, enemy, pos, flank, contact, front === a ? null : front) : null
+  if (temporary) trace.record.temporary = temporary
   if (cover) trace.record.convoy = cover
   const decisive =
     trace?.record.plan.outcome === 'win' && !flank && decisiveHire(orders, b, pos, ally, w.counter)
@@ -635,6 +658,7 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, es
     if (winner === a.id) w.totals.flankWins++
   }
   const report =
+    (temporary ? '仅此战改用' + temporary + '。' : '') +
     (cover?.commit ? '为' + cover.name + '临时改用求胜。' : '') +
     assembly +
     (interception ? '一名卫士包抄封路，余部接敌。' : '') +
@@ -723,7 +747,15 @@ function finishHunt(w, p, q) {
   note(w, '已接触' + q.name + '。', p)
 }
 
-export function tick(w) {
+// Preview only a scouted rally. Plan on a copy through the ordinary duty,
+// payroll and route decisions. The previous goal may already be obsolete.
+export function patrolPreview(w) {
+  const a = byId(w, 'us')
+  if (a?.mode !== 'patrol' || !lookout(w, a).joint) return null
+  return prepareMarch(structuredClone(w)).pick
+}
+
+function prepareMarch(w) {
   // Read the same closed-tick snapshot as the player, before purchases or new orders.
   const player = byId(w, 'us')
   const relief =
@@ -802,6 +834,7 @@ export function tick(w) {
   if (player?.rebuild) w.totals.rebuildTicks++
   advanceBounties(w, note)
   const goals = {}
+  const march = { patrol: false }
   const n = w.orderSize
   // All decisions use the same cooldown snapshot. A shift in who bids first
   // may affect goods and jobs but cannot make a target invisible.
@@ -885,7 +918,7 @@ export function tick(w) {
   for (let i = 0; i < n; i++) {
     const a = w.actors.find((p) => p.priority === (i + w.tick - 1) % n)
     if (!a) continue
-    goals[a.id] = waiting.has(a.id) ? null : (plan(w, a, relief) ?? null)
+    goals[a.id] = waiting.has(a.id) ? null : (plan(w, a, relief, march) ?? null)
     if (!waiting.has(a.id)) a.goal = goals[a.id]
     if (a === player && w.lastRebuild?.tick === w.tick) waiting.add(a.id)
   }
@@ -939,6 +972,25 @@ export function tick(w) {
       joint.target,
     )
   }
+  const pick = march.patrol ? patrolChoice(w, player, joint, goals, starts) : null
+  return {
+    patrolling: march.patrol,
+    pick,
+    player,
+    goals,
+    waiting,
+    view,
+    starts,
+    joint,
+    pursuits,
+    escorts,
+  }
+}
+
+export function tick(w) {
+  const { patrolling, pick, player, goals, waiting, view, starts, joint, pursuits, escorts } =
+    prepareMarch(w)
+  redirectPatrol(w, player, pick, goals, note)
   const pinned = resolveWithdrawals(w, view, goals, waiting, note, joint)
   awardShifts(w, goals, waiting, note)
   const shifts = w.actors.filter((a) => a.shift)
@@ -998,20 +1050,25 @@ export function tick(w) {
   for (const [ally, enemy] of enemyPairs) {
     if (paired.has(ally.id) || enemy.cooldown) continue
     if (enemy.recovering && !onDuty(ally) && pursuits.get(ally.id) !== enemy.id) continue
-    const result = encounter(
-      w,
-      ally,
-      enemy,
-      ally === player && enemy === pinned,
-      pursuits.get(ally.id) === enemy.id
-        ? '追击'
-        : ally.pos === enemy.pos
-          ? '遭遇'
-          : starts.get(ally.id) === enemy.pos && starts.get(enemy.id) === ally.pos
-            ? '迎面拦截'
-            : '野外交锋',
-      assistance?.(ally, enemy),
-      defense,
+    const support = assistance?.(ally, enemy)
+    const result = withOrders(pick, ally, enemy, support, (temporary) =>
+      encounter(
+        w,
+        ally,
+        enemy,
+        ally === player && enemy === pinned,
+        pursuits.get(ally.id) === enemy.id
+          ? '追击'
+          : ally.pos === enemy.pos
+            ? '遭遇'
+            : starts.get(ally.id) === enemy.pos && starts.get(enemy.id) === ally.pos
+              ? '迎面拦截'
+              : '野外交锋',
+        support,
+        defense,
+        undefined,
+        temporary,
+      ),
     )
     recordDefense(defense, ally, enemy, result)
     if (ally.shift && (result?.winner === enemy.id || ally.breakaway)) failed.add(ally)
@@ -1071,6 +1128,8 @@ export function tick(w) {
   if (player?.quarry && w.bounties[player.quarry.id]?.issuedAt !== player.quarry.issuedAt)
     delete player.quarry
   afterLoss(w, player, note)
+  if (pick?.change && (w.battles?.[0]?.tick !== w.tick || !w.battles[0].temporary)) w.missedStep = w.tick
+  followPatrol(w, player, patrolling)
   finishAutomation(w, player)
   return w
 }

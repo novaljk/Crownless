@@ -2,13 +2,20 @@ import { meetingPlan, jointPlan } from './joint.js'
 import { towns, points } from './map.js'
 import { chooseRoute, contactPoints, scoutsSee } from './routing.js'
 import { previewBattle } from './company.js'
+import { readyToReturn } from './muster.js'
 const policies = { fast: '直行', detour: '绕路', cautious: '谨慎' }
 const waitLimit = 2
 
-// The browser looks at the next decision, not the cooldown that just elapsed.
-// Project the counter only. Movement of other companies is never predicted.
+// Match the start of the next tick, before anyone moves, earns pay or musters.
+// In-tick callers already have this state and must not advance it again.
 function lookout(w, a, project = true) {
-  const next = (v) => (project && v.cooldown > 0 ? { ...v, cooldown: v.cooldown - 1 } : v)
+  function next(v) {
+    if (!project) return v
+    const actor = v.cooldown > 0 ? { ...v, cooldown: v.cooldown - 1 } : v
+    if (actor.recovering && towns[actor.pos] && readyToReturn(actor))
+      return { ...actor, recovering: false, jobTown: null }
+    return actor
+  }
   const world = { actors: w.actors.map(next) }
   const observer = next(a)
   const enemies = scoutsSee(world, observer)

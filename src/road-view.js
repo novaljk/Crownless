@@ -1,3 +1,5 @@
+import { patrolPreview } from './world.js'
+import { stepPanel } from './sidestep-view.js'
 import { mastery } from './mastery.js'
 import { responses, jointPlan } from './joint.js'
 import { openingLabel, formationPanel } from './formation-view.js'
@@ -61,7 +63,7 @@ function drillOffer(w, a, j) {
     cash: a.cash - option.price,
     mastery: { ...a.mastery, drill: option.rank + 1 },
   }
-  const next = jointPlan(upgraded, j.lead, j.ally, j.to, w.counter)
+  const next = jointPlan(upgraded, j.lead, j.ally, j.step?.field ?? j.to, w.counter)
   const improving = ({ outcome, injury, opening }) => outcome === 'win' && !injury && !opening?.injury
   if (!improving(next.plan) || improving(j.plan)) return
   const response = next.chosen ? roles[next.chosen.role].name + '截援' : '全队'
@@ -78,8 +80,18 @@ function drillInfo(j, btn) {
 }
 function travelView(w, a, preview) {
   const sight = lookout(w, a)
-  if (sight.joint) sight.joint.drill = drillOffer(w, a, sight.joint)
-  const to = preview ?? a.goal ?? a.freight?.to
+  if (sight.joint) {
+    const j = sight.joint
+    if (a.mode === 'patrol') {
+      j.step = patrolPreview(w)
+      if (j.step) {
+        const orders = { ...a, ...j.step.change?.change }
+        Object.assign(j, jointPlan(orders, j.lead, j.ally, j.step.field, w.counter))
+      }
+    }
+    j.drill = drillOffer(w, { ...a, ...j.step?.change?.change }, j)
+  }
+  const to = preview ?? sight.joint?.step?.to ?? sight.joint?.step?.direct ?? a.goal ?? a.freight?.to
   const manual = !!preview
   const active = manual || hasRouteChoice(a)
   if (!to || a.pos === to) return { ...sight }
@@ -136,6 +148,7 @@ function responsePanel(a, btn, joint) {
   let text = ''
   if (joint) {
     const { lead, ally, to, combined, chosen, options } = joint
+    const field = joint.step?.field ?? to
     const column = combined.units
       .slice(combined.supportStart)
       .map((u) => u.name)
@@ -151,11 +164,11 @@ function responsePanel(a, btn, joint) {
             : '无人可派，保留全队'
     text = `<div class="cut-orders"><strong>敌军集结点 · ${points[to].name}</strong>
     <p>${lead.name}主攻。${ally.name}派${column}增援。${combined.guided ? '敌军记得曾在这种地形受阻，改由老斥候带路。' : ''}须两队都接触才合击。迎面交错优先记本团所在的野外路点，战场地形变化会影响拦截。预估不含赏金。</p>
-    <div class="${chosen ? '' : 'picked'}"><b>全队</b> · ${forecast(a, combined, to)}</div>
-    ${options.map((o) => `<div class="${o === chosen ? 'picked' : ''}"><b>第 ${o.index + 1} 位${roles[o.role].name} · 拦下 ${o.test.blocked}/${combined.supportIndices.length}</b><br>${forecast(o.front, o.enemy, to)}<br><small>分兵后斥候数 · 我 ${stats(o.front).scouts} / 敌 ${stats(o.enemy).scouts}</small><details><summary>截援 ${o.test.score} · 全拦需 ${o.test.opposition}</summary>${o.test.reason}</details></div>`).join('')}
+    <div class="${chosen ? '' : 'picked'}"><b>全队</b> · ${forecast({ ...a, ...joint.step?.change?.change }, combined, field)}</div>
+    ${options.map((o) => `<div class="${o === chosen ? 'picked' : ''}"><b>第 ${o.index + 1} 位${roles[o.role].name} · 拦下 ${o.test.blocked}/${combined.supportIndices.length}</b><br>${forecast(o.front, o.enemy, field)}<br><small>分兵后斥候数 · 我 ${stats(o.front).scouts} / 敌 ${stats(o.enemy).scouts}</small><details><summary>截援 ${o.test.score} · 全拦需 ${o.test.opposition}</summary>${o.test.reason}</details></div>`).join('')}
     <strong>当前 · ${selected}</strong>${drillInfo(joint, btn)}</div>`
   }
-  return `<h3>应对合击 · ${responses[order]}</h3>${text}<div class="chips cut-switches">${switches}</div><p>${instructions}</p>`
+  return `<h3>应对合击 · ${responses[order]}</h3>${stepPanel(a, joint, btn)}${text}<div class="chips cut-switches">${switches}</div><p>${instructions}</p>`
 }
 function safeReason(j) {
   if (j.hold.outcome === 'win' && !j.hold.injury && !j.hold.opening?.injury) return '全队已能无伤胜'

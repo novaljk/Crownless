@@ -1,3 +1,4 @@
+import { stepPanel } from './sidestep-view.js'
 import { careOutlook } from './care.js'
 import { rebuildPanel, lossBrief } from './rebuild-view.js'
 import { convoyPanel, warningCover, saleWarning } from './convoy-view.js'
@@ -634,7 +635,7 @@ function draw() {
   el('road').innerHTML = previewing ? '' : body
   if (previewing) el('destination').innerHTML += '<div class="journey">' + body + '</div>'
   const on = w.automation?.current
-  const opened = el('automation').querySelector('details[open]')
+  const opened = [...el('automation').querySelectorAll('details[open]')].map((d) => d.dataset.stepAt)
   el('automation').innerHTML =
     on || w.automation?.previous
       ? (on
@@ -645,11 +646,12 @@ function draw() {
             ' ' +
             btn('停止任务', 'mode', 'rest') +
             '</div></div>'
-          : '') + automationView(w, btn)
+          : '') + automationView(w, btn, view.joint?.step)
       : ''
   if (on?.mode === 'patrol' && on.streak >= 3)
     el('automation').innerHTML += btn('查看战阵合练', 'tab', 'mastery')
-  if (opened) el('automation').querySelector('details')?.setAttribute('open', '')
+  for (const d of el('automation').querySelectorAll('details'))
+    d.open = opened.includes(d.dataset.stepAt)
   el('quick').innerHTML =
     !on && a.mode === 'rest' && !a.errand
       ? btn('▶ 自主跑商', 'mode', 'trade', 'gold') +
@@ -681,10 +683,13 @@ function draw() {
       ' · 丢货 ' +
       w.lastEscortLoss.stolen +
       ' 件</div>'
+  if (w.missedStep === w.tick) el('report').innerHTML += '<div>接敌条件已变，单次机动令已失效。</div>'
   if (view.joint)
     el('report').innerHTML +=
       '<div class="sub"><strong class="bad">' +
-      '可能合击 · 敌军集结点 ' +
+      (a.mode === 'patrol' && !view.joint.step
+        ? '敌军集结 · 暂无巡路夹击预案 '
+        : '可能合击 · 敌军集结点 ') +
       points[view.joint.to].name +
       '<br>' +
       formationComparison(view.joint) +
@@ -693,7 +698,8 @@ function draw() {
         : '') +
       '</strong>' +
       btn('调整截援', 'tab', 'combat') +
-      '</div>'
+      '</div>' +
+      (view.joint.step ? stepPanel(a, view.joint, btn) : '')
   if (on?.mode === 'patrol' && on.streak >= 3)
     el('report').innerHTML +=
       '<div class="sub"><span>连续脱离 ' +
@@ -1155,6 +1161,16 @@ function start() {
       case 'stayLoaded':
         command(w, { type: act, value: !p().stayLoaded })
         break
+      case 'showStep':
+        break
+      case 'stepOnce': {
+        const [t, to] = id.split(':')
+        if (Number(t) === w.tick + 1) command(w, { type: act, tick: Number(t), to: to || null })
+        break
+      }
+      case 'sidestep':
+        command(w, { type: act, value: !p().sidestep })
+        break
       case 'regroup':
         command(w, { type: act, value: !p().regroup })
         break
@@ -1229,6 +1245,10 @@ function start() {
       tab === 'plan'
     )
       window.scrollTo(0, 0)
+    if (act === 'showStep') {
+      locate(p().pos)
+      el('chart').scrollIntoView({ block: 'center' })
+    }
     if (window.innerWidth <= 1020 && act === 'mastery') window.scrollTo(0, 0)
     save()
   })

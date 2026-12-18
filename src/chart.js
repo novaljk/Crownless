@@ -82,6 +82,22 @@ export function render(w, focus, actorId, view) {
     const { x, y } = points[view.joint.to]
     chart += `<g pointer-events="none" transform="translate(${x} ${y})" data-rally="${view.joint.to}"><title>敌军集结点 · ${points[view.joint.to].name}</title><path d="M-36 -10L-21 0 -36 10M36 -10L21 0 36 10" stroke="#fff3ce" stroke-width="11" fill="none"/><path d="M-36 -10L-21 0 -36 10M36 -10L21 0 36 10" stroke="#9f2d1f" stroke-width="6" fill="none"/></g>`
   }
+  const step = view.joint?.step
+  const prev = w.automation?.current?.lastStep
+  if (step || (prev?.tick === w.tick && prev)) {
+    const arrow = (from, to, color, solid) => {
+      if (!to || from === to) return ''
+      const a = points[from],
+        b = points[to]
+      const angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI
+      return `<g pointer-events="none" data-step="${to}">${pathLine([from, to], color, solid ? '' : '5 7')}<path transform="translate(${(a.x + b.x) / 2} ${(a.y + b.y) / 2}) rotate(${angle})" d="M-14 -5H1V-11L17 0 1 11V5H-14Z" fill="${color}" stroke="#fff2c7" stroke-width="2"/></g>`
+    }
+    if (step) {
+      const from = view.joint.target.pos
+      chart += arrow(from, step.direct, '#ab4327', !step.to)
+      chart += arrow(from, step.to ?? step.options[0], '#006760', !!step.to)
+    } else chart += arrow(prev.from, prev.to, '#006760', true)
+  }
   if (view.intercept && points[view.intercept]) {
     const { x, y } = points[view.intercept]
     chart += `<g pointer-events="none" transform="translate(${x} ${y})" data-intercept="${view.intercept}"><title>预计拦截点 · ${points[view.intercept].name}</title>

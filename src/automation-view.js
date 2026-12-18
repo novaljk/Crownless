@@ -1,3 +1,4 @@
+import { stepHistory } from './sidestep-view.js'
 import { careOutlook } from './care.js'
 import { rebuildStatus } from './rebuild-view.js'
 import { roles } from './company.js'
@@ -89,6 +90,8 @@ function status(w, a) {
   if (a.mode === 'watch') return [road, a.job?.contract ? '到岗复核能否签约' : '警戒过路敌人']
   if (a.mode === 'contract')
     return [a.bid ? road + ' · 赴约' : here + ' · 寻找委托', '核对空岗、兵力与报酬']
+  if (a.mode === 'patrol' && a.lastStep === w.tick)
+    return [here + ' · 已侧撤一步', '恢复巡路，重新观察敌旗']
   if (a.relief) return [road + ' · 增援商队', '复核拦截时机']
   if (a.quarry) return [road + ' · 追赏', '确认赏单与敌情']
   return [road, a.reliefFirst ? '先查受威胁商车' : a.bountyFirst ? '先查可领赏单' : '搜索附近敌人']
@@ -142,6 +145,7 @@ function result(r) {
   if (r.supplied) parts.push('保供交付 ' + r.supplied + ' 件')
   if (r.wins || r.losses) parts.push(r.wins + ' 胜 ' + r.losses + ' 负')
   if (r.escapes) parts.push('脱离 ' + r.escapes + ' 次')
+  if (r.sidesteps) parts.push('侧撤 ' + r.sidesteps + ' 次')
   if (r.joint)
     parts.push('遭合击 ' + r.joint + ' 次，截援 ' + r.cuts + ' 次，合计胜 ' + r.jointWins + ' 场')
   if (r.attempted)
@@ -174,13 +178,13 @@ function summary(r) {
   return `收入 ${r.income} · 支出 ${r.expense} · <b class="${r.income < r.expense ? 'bad' : 'good'}">净额 ${net(r)} G</b>`
 }
 
-function escortHistory(r) {
-  if (r.mode !== 'escort') return ''
+function campaignHistory(r) {
+  if (r.mode !== 'escort' && r.mode !== 'patrol') return ''
   const { fees = 0, captured = 0, rewards = 0, spoils = 0, lostGold = 0 } = r
   const income = r.income - fees - captured - rewards - spoils - (r.rebuildPay ?? 0) - (r.workPay ?? 0)
   const expense = r.expense - r.wages - lostGold - (r.rebuildSpent ?? 0)
   return (
-    `<div>本轮收入 · 随车费 ${fees} · 夺金 ${captured} · 赏金 ${rewards} · 卖缴获 ${spoils}${r.rebuildPay ? ' · 补员理货 ' + r.rebuildPay : ''}${r.workPay ? ' · 常规理货 ' + r.workPay : ''} · 其他 ${income} G<br>
+    `<div>本轮收入${r.mode === 'escort' ? ' · 随车费 ' + fees : ''} · 夺金 ${captured} · 赏金 ${rewards} · 卖缴获 ${spoils}${r.rebuildPay ? ' · 补员理货 ' + r.rebuildPay : ''}${r.workPay ? ' · 常规理货 ' + r.workPay : ''} · 其他 ${income} G<br>
  本轮支出 · 军饷 ${r.wages} · 战败失金 ${lostGold}${r.rebuildSpent ? ' · 补员 ' + r.rebuildSpent : ''} · 其他 ${expense} G</div>` +
     (r.lossesOnRoad ?? [])
       .map(
@@ -200,7 +204,7 @@ function history(r) {
     )
   return `<div class="muted">第 ${Math.floor(r.start / 4) + 1} 日起 · ${r.end - r.start} 刻 · 已付薪 ${r.wages} G${r.collected ? ' · 仓款转入 ' + r.collected + ' G' : ''}</div>
     ${r.maxDefeats >= 2 ? '<div>本轮最多连续失利 ' + r.maxDefeats + ' 败（脱离不重置）。</div>' : ''}
-    ${escortHistory(r)}
+    ${campaignHistory(r)}
     ${
       rows.length
         ? `<table><thead><tr><th>日</th><th>${labels[r.mode][1]}</th><th>保供</th><th>收入</th><th>支出</th><th>净额</th></tr></thead>
@@ -239,14 +243,21 @@ function highlights(w, current, btn) {
     })
     .join('')
 }
-export function automationView(w, btn) {
+export function automationView(w, btn, pick) {
   const a = actor(w, 'us')
   if (!a) return ''
   const { current, previous } = w.automation ?? {}
   const decisive = lastDecisive(w)
   const cover = current?.convoyCommits && lastConvoy(w)
   const active = current ?? (Object.hasOwn(labels, a.mode) ? { mode: a.mode } : null)
-  const [now, next] = active ? status(w, a) : []
+  const [now, regular] = active ? status(w, a) : []
+  const next = pick?.change
+    ? '仅此战改用' + pick.change.label
+    : pick?.to
+      ? (pick.manual ? '奉令' : '自动') + '侧撤至' + place(pick.to) + '，随后续巡'
+      : pick
+        ? '按原令迎战 → ' + place(pick.direct)
+        : regular
   const head = active
     ? `<div><strong>${labels[active.mode][0]}</strong> · ${now}</div>
        <div class="muted">下一步 · ${next}</div>
@@ -255,6 +266,7 @@ export function automationView(w, btn) {
   if (!current && !previous) return head
   return (
     head +
+    stepHistory(w, btn) +
     (btn && current && decisive?.tick > current.start
       ? btn(
           '第 ' + decisive.tick + ' 刻 · ' + roles[decisive.decisive.role].name + '首次扭转战局 ›',
@@ -287,9 +299,9 @@ export function automationView(w, btn) {
     (current?.streak >= 3 && current.mode === 'patrol'
       ? `<div class="bad">已连续脱离 ${current.streak} 次，主阵没有实战。可在战阵比较强攻的伤势，或合练提升战力。</div>`
       : '') +
-    `<details data-automation><summary style="cursor:pointer" class="muted">本轮总账与近七日明细${current?.mode === 'escort' ? ' · 护商收支与最近三次失守' : ''}${previous ? ' · 上轮' + labels[previous.mode][0] + '已结束' : ''}</summary>
+    `<details data-automation><summary style="cursor:pointer" class="muted">本轮总账与近七日明细${current?.mode === 'escort' ? ' · 护商收支与最近三次失守' : current?.mode === 'patrol' ? ' · 巡路收支' : ''}${previous ? ' · 上轮' + labels[previous.mode][0] + '已结束' : ''}</summary>
     ${current ? history(current) : ''}
-    ${previous ? `<h3>上一轮 · ${labels[previous.mode][0]} · ${result(previous)}</h3>${summary(previous)}${history(previous)}` : ''}
+    ${previous ? `<h3>上一轮 · ${labels[previous.mode][0]} · ${result(previous)}</h3>${summary(previous)}${stepHistory(w, btn, previous)}${history(previous)}` : ''}
     <div class="muted">按任务期间实际收支记账，含夜薪，仓款转入和退押金不计收入。未满一日只列已过时段。</div>
     </details>`
   )

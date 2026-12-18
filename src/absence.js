@@ -148,6 +148,7 @@ export function absenceView(data, w) {
         delta('convoyValue') +
         ' G，不计收入）',
     )
+  if (delta('sidesteps')) result.push('巡路侧撤 ' + delta('sidesteps') + ' 次')
   if (delta('playerJoint'))
     result.push('遭合击 ' + delta('playerJoint') + ' 次，截援 ' + delta('playerCuts') + ' 次')
   if (delta('playerBlocked')) result.push('拦下援兵 ' + delta('playerBlocked') + ' 人次')

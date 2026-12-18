@@ -1,3 +1,4 @@
+import { stepControl } from './sidestep-view.js'
 import { convoyPanel, riskText } from './convoy-view.js'
 import { roadResults } from './defense.js'
 import { bountyPanel } from './bounty-view.js'
@@ -95,7 +96,7 @@ function patrolPanel(w, a, btn, risks, showPolicy = true) {
   const bounties = bountyPanel(w, a, btn)
   return (
     `<h1>巡路方针</h1><div class="chips patrol">${select('常规巡路', 'patrolNormal', normal)}${select('优先追赏', 'bountyFirst', a.bountyFirst)}${select('优先增援', 'reliefFirst', a.reliefFirst)}</div>
-<p>${a.mode === 'patrol' ? '巡路中' : '切换至巡路后生效'}。${advice}</p>
+<p>${a.mode === 'patrol' ? '巡路中' : '切换至巡路后生效'}。${advice}</p>${stepControl(a, btn)}
 ${a.mode === 'patrol' ? '' : btn(a.shift ? '放弃押金并巡路' : '开始巡路', 'mode', 'patrol', 'wide')}` +
     (a.reliefFirst || (first && !a.bountyFirst) ? aid + bounties : bounties + aid)
   )

@@ -159,7 +159,7 @@ export function finishAutomation(w, a) {
     run.convoySaves = (run.convoySaves ?? 0) + Number(r.convoy.saved)
     run.convoyValue = (run.convoyValue ?? 0) + (r.convoy.saved ? r.convoy.value : 0)
   }
-  if (run.mode === 'escort')
+  if (run.mode === 'escort' || run.mode === 'patrol')
     for (const key of ['fees', 'captured', 'rewards', 'spoils', 'lostGold']) {
       run[key] = (run[key] ?? 0) + now[key] - (prev[key] ?? now[key])
     }
