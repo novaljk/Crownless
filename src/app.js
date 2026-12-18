@@ -4,6 +4,7 @@ import { render } from './chart.js'
 import { stats, roles, maxUnits } from './company.js'
 import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
+import { forecast, travelView, roadPanel, stances } from './road-view.js'
 import { supplyCheck } from './freight.js'
 
 const el = (id) => document.getElementById(id)
@@ -33,6 +34,8 @@ function time(t) {
   return `第 ${Math.floor(t / 4) + 1} 日 · ${['晨', '午', '暮', '夜'][t % 4]}`
 }
 function state(a) {
+  if (a.breakaway) return '避战脱离 · 余一刻'
+  if (!stats(a).ready) return '全队养伤 · 原令保留'
   if (a.stall) return '整货 · 余 ' + a.stall + ' 刻'
   if (a.errand)
     return { deliver: '保供途中', export: '查看余货', return: '运出余货', resell: '余货改卖' }[
@@ -91,6 +94,16 @@ function rulePanel(a) {
     <span class="muted">累计保供 ${w.totals.supplied ?? 0} 份 · 护卫费 ${w.totals.fees ?? 0} G</span>`
 }
 function activePlan(a) {
+  if (a.mode === 'move' || a.mode === 'patrol' || a.mode === 'hunt') {
+    const t = w.totals
+    const goal = a.mode === 'hunt' ? w.actors.find((b) => b.id === a.job.id).pos : a.goal
+    const left = goal ? route(a.pos, goal).length : 0
+    return `<div class="card">
+    <h3>${goal ? points[goal].name : '巡路讨赏'}</h3>
+    <p>${goal ? '相距 ' + left + ' 步。' : ''}绕行、战后整货与脱离追兵都要花时间。每晚发薪 ${stats(a).wage} G。</p>
+    <h2>本团历次出行</h2>
+    <p>${t.playerWins} 胜 · ${t.losses ?? 0} 败 · ${t.injuries ?? 0} 人次受伤<br>绕行 ${t.detours ?? 0} 次 · 等候 ${t.waits ?? 0} 刻 · 脱离 ${t.escapes ?? 0} 次</p></div>`
+  }
   const base =
     a.mode === 'escort' ? '护送' + w.actors.find((b) => b.id === a.job.id).name : modes[a.mode]
   if (a.errand)
@@ -115,19 +128,22 @@ function plan(a) {
   const stance = {
     guard: '同等战力可守胜，败方一人受伤。',
     attack: '战力加 2，取胜也有一人受伤。',
-    avoid: '斥候更多或战力高出 3 可绕过，否则减 1 迎战。',
+    avoid: '斥候更多或战力高出 3 可脱离，耗一刻。否则减 1 迎战。',
+    adaptive: '能守则守，否则优先脱离，必要时强攻取胜。脱离会让商队自行接敌。',
   }
   return `<div class="sub"><h1>${state(a)}</h1>${btn('定位本团', 'entity', 'us')}</div>
     <p>点城镇查看行情，点旗帜追踪或护送。每四刻结算薪饷。</p>
     <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
-    <h3>途中遭遇</h3><div class="chips">${['guard', 'attack', 'avoid'].map((s, i) => btn(['防守', '强攻', '避战'][i], 'stance', s, a.stance === s ? 'active' : '')).join('')}</div><p>${stance[a.stance]}</p>
+    <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
+      .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
+      .join('')}</div><p>${stance[a.stance]}</p>
     ${
       activity ||
       `<div class="card"><h3>${load(a) ? '寻找买家' : '当前可做的生意'}</h3>
     ${
       deal
         ? `<h2>${points[deal.from].name} → ${towns[deal.to].name}</h2>
-    <p>${goods[deal.good]} × ${deal.count}　约 ${deal.length} 刻<br>${deal.loaded ? '预计收款 ' + deal.revenue : '进货 ' + deal.cost + '　预计毛利 ' + (deal.revenue - deal.cost)} G · 到站按现价成交</p>
+    <p>${goods[deal.good]} × ${deal.count}　约 ${deal.length} 刻${deal.allowance ? '（含预留 ' + deal.allowance + ' 刻）' : ''}<br>${deal.loaded ? '预计收款 ' + deal.revenue : '进货 ' + deal.cost + '　预计毛利 ' + (deal.revenue - deal.cost)} G · 到站按现价成交</p>
     ${btn('只跑这一趟', 'supply', deal.to + ':' + deal.good, 'wide gold')}`
         : '<p>暂时没有合算的去处。理货每天一班，市场付 5 G。</p>'
     }</div>`
@@ -137,7 +153,7 @@ function plan(a) {
 function market(a) {
   const m = w.markets[selected],
     at = a.pos === selected
-  const title = `<div class="sub"><h1>${points[selected].name}</h1>${at ? '<strong>本团在此</strong>' : btn('前往 · ' + route(a.pos, selected).length + ' 刻', 'go', selected, 'gold')}</div>`
+  const title = `<div class="sub"><h1>${points[selected].name}</h1>${at ? '<strong>本团在此</strong>' : btn('前往这里', 'go', selected, 'gold')}</div>`
   if (!m) return title + `<p>这里是道路上的一个路点。可以在此等候，或追踪经过的旗帜。</p>${nearby(a)}`
   return (
     title +
@@ -206,6 +222,7 @@ function actors(a) {
       .join('') +
     `<div class="card"><h2>${b.name}</h2><p>${state(b)} · 载货 ${load(b)}/${b.capacity} · 斥候 ${stats(b).scouts}</p>
     ${shipment(b)}
+    ${b.kind === 'raider' ? `<p>若以当前状态接战 · ${forecast(a, b)}</p>` : ''}
     ${b.id === 'us' ? btn('指挥本团', 'tab', 'plan') : btn('追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
   )
 }
@@ -227,7 +244,9 @@ function draw() {
   ]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`)
     .join('')
-  el('chart').innerHTML = render(w, selected, tab === 'actors' ? focus : 'us')
+  const view = travelView(w, a, tab === 'market' ? selected : null)
+  el('chart').innerHTML = render(w, selected, tab === 'actors' ? focus : 'us', view)
+  el('road').innerHTML = roadPanel(a, view, btn)
   el('tabs').innerHTML = Object.entries(names)
     .map(([k, v]) => btn(v, 'tab', k, k === tab ? 'on' : ''))
     .join('')
@@ -409,6 +428,10 @@ function start() {
         following = false
         tab = 'market'
         break
+      case 'lossOnly':
+        command(w, { type: act, value: !p().lossOnly })
+        break
+      case 'routing':
       case 'stance':
         command(w, { type: act, value: id })
         break

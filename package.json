@@ -5,6 +5,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
+    "routes": "node route-study.js",
     "simulate": "node simulate.js"
   }
 }

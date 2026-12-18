@@ -55,13 +55,21 @@ function land() {
     <g fill="#756442" font-family="SimSun,serif" font-size="17" letter-spacing="6"><text x="394" y="112">黑松谷</text><text x="623" y="188" transform="rotate(-19 623 188)">旧王大道</text><text x="32" y="536" font-size="20" font-weight="bold">冬哨边境</text></g>`
 }
 const base = land()
-export function render(w, focus, actorId) {
+export function render(w, focus, actorId, view) {
   let chart = base
   const player = w.actors.find((a) => a.id === actorId) ?? w.actors[0]
+  const pathLine = (ids, color, dashes = '') =>
+    `<polyline pointer-events="none" points="${ids.map((id) => points[id].x + ',' + points[id].y).join(' ')}" fill="none" stroke="${color}" stroke-width="5" stroke-dasharray="${dashes}"/>`
   const target = player.goal ?? player.freight?.to
-  if (target) {
-    const ids = [player.pos, ...route(player.pos, target)]
-    chart += `<polyline points="${ids.map((id) => points[id].x + ',' + points[id].y).join(' ')}" fill="none" stroke="#a5640e" stroke-width="5"/>`
+  if (player.id === 'us' && view.leg) {
+    const { path, direct, action } = view.leg
+    if (action !== 'direct') chart += pathLine([player.pos, ...direct], '#aa5637', '6 6')
+    if (path.length)
+      chart += pathLine([player.pos, ...path], action === 'detour' ? '#287260' : '#a5640e')
+  } else if (target) chart += pathLine([player.pos, ...route(player.pos, target)], '#a5640e')
+  for (const id of view.hazards) {
+    const { x, y } = points[id]
+    chart += `<circle pointer-events="none" cx="${x}" cy="${y}" r="14" fill="#b9311429" stroke="#b4341c" stroke-width="3"/>`
   }
   for (const [id, { name, x, y }] of Object.entries(points)) {
     const large = ['gray', 'fort', 'iron'].includes(id)

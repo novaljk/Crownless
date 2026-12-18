@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { battle, createCompany, maxUnits, recruit, roles, stats, upkeep } from '../src/company.js'
+import {
+  battle,
+  createCompany,
+  maxUnits,
+  previewBattle,
+  recruit,
+  roles,
+  stats,
+  upkeep,
+} from '../src/company.js'
 
 function pair() {
   return [createCompany('p', '小队', 1, 'player'), createCompany('r', '山匪', 2, 'raider')]
@@ -131,4 +140,114 @@ test('双方实战都成长，达到三档后战力封顶，存档重放一致',
   const start = pair()
   for (const actor of start) actor.cash = 500
   assert.deepEqual(run(JSON.parse(JSON.stringify(start))), run(start))
+})
+
+test('应变优先守平，再绕行，再强攻守平，无胜算时保守减伤', () => {
+  const [a, b] = pair()
+  recruit(a, 'scout')
+  a.morale = 2
+  assert.deepEqual(previewBattle(a, b, 'adaptive'), {
+    outcome: 'win',
+    stance: 'guard',
+    strength: 8,
+    enemy: 8,
+    injury: 0,
+    loot: 8,
+  })
+  a.morale = 1
+  const before = structuredClone([a, b])
+  assert.deepEqual(previewBattle(a, b, 'adaptive'), {
+    outcome: 'escape',
+    stance: 'avoid',
+    strength: 7,
+    enemy: 8,
+    injury: 0,
+    loot: 0,
+  })
+  assert.deepEqual(battle(a, b, 'adaptive'), { winner: null, report: '小队绕开了山匪，双方未交锋。' })
+  assert.deepEqual([a, b], before)
+
+  a.units.at(-1).wounded = 1
+  a.morale = 2
+  b.cash = 4
+  assert.deepEqual(previewBattle(a, b, 'adaptive'), {
+    outcome: 'win',
+    stance: 'attack',
+    strength: 8,
+    enemy: 8,
+    injury: 2,
+    loot: 4,
+  })
+  a.morale = 1
+  a.cash = 2
+  assert.deepEqual(previewBattle(a, b, 'adaptive'), {
+    outcome: 'loss',
+    stance: 'guard',
+    strength: 5,
+    enemy: 8,
+    injury: 2,
+    loot: -2,
+  })
+  assert.equal(previewBattle(a, b, 'attack').injury, 3)
+})
+
+test('避战差三点可绕行，差两点被截扣一点，冷却不计入纸面战力', () => {
+  const [a, b] = pair()
+  recruit(a, 'guard')
+  a.cooldown = 2
+  b.cooldown = 8
+  const before = structuredClone([a, b])
+  assert.deepEqual(previewBattle(a, b, 'avoid'), {
+    outcome: 'win',
+    stance: 'avoid',
+    strength: 9,
+    enemy: 8,
+    injury: 0,
+    loot: 8,
+  })
+  assert.deepEqual([a, b], before)
+  a.units[0].xp = 3
+  assert.equal(previewBattle(a, b, 'avoid').outcome, 'escape')
+  assert.equal(previewBattle(a, b, 'adaptive').stance, 'guard')
+})
+
+test('连续行动与休整改变下一场可用兵力，无人可战不能靠姿态加点', () => {
+  const [a, b] = pair()
+  for (const u of a.units) u.wounded = 2
+  upkeep(a, false)
+  assert.deepEqual(previewBattle(a, b, 'attack'), {
+    outcome: 'unavailable',
+    stance: null,
+    strength: 0,
+    enemy: 8,
+    injury: 0,
+    loot: 0,
+  })
+  upkeep(a, true)
+  assert.equal(previewBattle(a, b).strength, 7)
+  assert.equal(previewBattle(a, a).outcome, 'unavailable')
+  assert.equal(previewBattle(b, a).outcome, 'unavailable')
+})
+
+test('逐一比对姿态预判与结算，预判不改钱、经验、伤情和位置', () => {
+  for (const stance of ['guard', 'attack', 'avoid', 'adaptive']) {
+    for (const wounded of [false, true]) {
+      for (const cash of [0, 5, 20]) {
+        const [a, b] = pair()
+        if (wounded) a.units[1].wounded = 1
+        a.cash = b.cash = cash
+        const before = structuredClone([a, b])
+        const plan = previewBattle(a, b, stance)
+        assert.deepEqual([a, b], before)
+        const result = battle(a, b, stance)
+        assert.equal(result.winner, plan.outcome === 'win' ? a.id : b.id)
+        assert.equal(a.cash - cash, plan.loot)
+        assert.equal(b.cash + a.cash, cash * 2)
+        assert.equal(Math.max(...a.units.map((u) => u.wounded)), plan.injury)
+        assert.ok(result.report.includes(`（${plan.strength} 对 ${plan.enemy}）`))
+        assert.deepEqual(result, battle(...before, plan.stance))
+        assert.deepEqual([a, b], before)
+      }
+    }
+  }
 })

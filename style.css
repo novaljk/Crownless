@@ -459,3 +459,52 @@ footer button {
   height: 18px;
   accent-color: var(--gold);
 }
+#road {
+  padding: 12px 18px 15px;
+  border-top: 1px solid var(--line);
+  background: #172827;
+}
+#road p {
+  margin: 7px 0 0;
+  font-size: 13px;
+}
+.road-actions,
+.warning {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+.road-actions .chips {
+  flex: 1;
+  min-width: 175px;
+}
+.road-actions button {
+  font-size: 14px;
+  padding: 6px 10px;
+}
+.warning {
+  font-size: 14px;
+  color: var(--gold);
+}
+.warning span:first-child {
+  color: var(--dim);
+}
+@media (max-width: 500px) {
+  #road {
+    padding: 12px;
+  }
+  .warning {
+    font-size: 12px;
+    margin-top: 6px;
+    gap: 5px;
+  }
+  .road-actions {
+    gap: 5px;
+  }
+  .road-actions button {
+    font-size: 13px;
+    padding: 6px 7px;
+  }
+}

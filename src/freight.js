@@ -1,5 +1,6 @@
 import { towns, points, route } from './map.js'
 import { goods, quote, trade } from './market.js'
+import { delayEstimate } from './march.js'
 
 const locations = Object.keys(towns)
 const kinds = Object.keys(goods)
@@ -25,7 +26,8 @@ export function requests(w) {
 }
 
 // Quote marginal units on scratch stock. No income until an actual buyer accepts.
-function offer(w, a, job) {
+function offer(w, a, job, project = true) {
+  const extra = delayEstimate(w, a, project)
   const loaded = sum(a.cargo) > 0
   let best = null
   for (const good of job?.good ? [job.good] : kinds) {
@@ -41,7 +43,8 @@ function offer(w, a, job) {
         const buyer = w.markets[to]
         const n = Math.min(buyer.target[good] - buyer.stock[good], available)
         if (n <= 0) continue
-        const length = distance[a.pos][from] + distance[from][to] + (loaded ? 1 : 2)
+        const allowance = extra(a.pos === from ? to : from)
+        const length = distance[a.pos][from] + distance[from][to] + (loaded ? 1 : 2) + allowance
         let cost = 0,
           revenue = 0
         for (let i = 0; i < n; i++) {
@@ -62,7 +65,7 @@ function offer(w, a, job) {
           revenue += bid
           const score = (revenue - cost) / length
           if (!best || score > best.score)
-            best = { from, to, good, count: i + 1, score, cost, revenue, loaded, length }
+            best = { from, to, good, count: i + 1, score, cost, revenue, loaded, length, allowance }
         }
       }
     }
@@ -70,16 +73,16 @@ function offer(w, a, job) {
   return best
 }
 
-export function proposal(w, a, job = null) {
-  if (job) return offer(w, a, job)
-  if (a.errand?.phase === 'deliver') return offer(w, a, a.errand)
-  if (a.errand?.phase === 'export') return offer(w, a, { from: a.pos })
+export function proposal(w, a, job = null, project = true) {
+  if (job) return offer(w, a, job, project)
+  if (a.errand?.phase === 'deliver') return offer(w, a, a.errand, project)
+  if (a.errand?.phase === 'export') return offer(w, a, { from: a.pos }, project)
   // A spot quote at a passing town must not silently change the buyer.
   if (a.freight && a.cargo[a.freight.good]) {
-    const promised = offer(w, a, a.freight)
+    const promised = offer(w, a, a.freight, project)
     if (promised) return promised
   }
-  return offer(w, a, null)
+  return offer(w, a, null, project)
 }
 
 export function configureSupply(w, a, { to, good, limit, backhaul = false }) {
@@ -119,9 +122,9 @@ export function supplyCheck(w, a, rule = a.reserve, at = w.tick + 1) {
   if (w.markets[to].cash < quote(w.markets[to], good).sell) return { reason: '买家付不起一份货款' }
   if (!locations.some((id) => w.markets[id].stock[good] > w.markets[id].target[good]))
     return { reason: '各地都没有余货' }
-  const deal = offer(w, a, rule)
+  const deal = offer(w, a, rule, at > w.tick)
   if (deal) return { deal }
-  const affordable = offer(w, { ...a, cash: Infinity }, rule)
+  const affordable = offer(w, { ...a, cash: Infinity }, rule, at > w.tick)
   return { reason: affordable ? '买货后不够支付路上薪饷' : '当前没有正价差' }
 }
 
@@ -159,7 +162,7 @@ export function marketTurn(w, a, note, work) {
   if (a.goal && a.goal !== a.pos && !towns[a.pos]) return a.goal
   const job = a.mode === 'supply' ? a.job : a.errand?.phase === 'deliver' ? a.errand : null
   // Check price and physical stock again after travel. Never book a predicted receipt.
-  let deal = proposal(w, a, job)
+  let deal = proposal(w, a, job, false)
   if (job && a.errand && !sum(a.cargo) && w.markets[job.to].stock[job.good] > job.limit) deal = null
   if (!deal) {
     if (a.errand?.phase === 'export') {

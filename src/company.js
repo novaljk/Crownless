@@ -89,26 +89,60 @@ function woundFront(actor, days) {
   return target.name
 }
 
-// The world resolves contact (including crossing on the road), retreat and
-// cooldown. This function resolves only the two companies actually present.
-export function battle(a, b, stance = 'guard') {
-  if (a.id === b.id || a.kind === b.kind || b.kind !== 'raider') {
-    return { winner: null, report: '没有可交战的敌队。' }
-  }
+function enemies(a, b) {
+  return a.id !== b.id && a.kind !== b.kind && b.kind === 'raider'
+}
+
+// Resolve only a potential contact. The world owns movement, cooldowns and
+// any contract or bounty payments, none of which are included in loot.
+export function previewBattle(a, b, stance = 'guard') {
   const left = stats(a)
   const right = stats(b)
-  if (!left.ready || !right.ready) {
-    return { winner: null, report: '一方无人能战，未交锋。' }
+  const enemy = right.power
+  const strength = left.power
+  if (!enemies(a, b) || !left.ready || !right.ready) {
+    return { outcome: 'unavailable', stance: null, strength, enemy, injury: 0, loot: 0 }
   }
-  if (stance === 'avoid' && (left.scouts > right.scouts || left.power >= right.power + 3)) {
-    return { winner: null, report: `${a.name}绕开了${b.name}，双方未交锋。` }
+
+  const canEscape = left.scouts > right.scouts || strength >= enemy + 3
+  const attackPower = strength + 2
+  if (stance === 'adaptive') {
+    stance = 'guard'
+    if (strength < enemy) {
+      if (canEscape) stance = 'avoid'
+      else if (attackPower >= enemy) stance = 'attack'
+    }
+  }
+  if (stance === 'avoid' && canEscape) {
+    return { outcome: 'escape', stance, strength, enemy, injury: 0, loot: 0 }
   }
 
   const attack = stance === 'attack'
-  const avoid = stance === 'avoid'
-  const strength = left.power + (attack ? 2 : avoid ? -1 : 0)
-  const [winner, loser] = strength >= right.power ? [a, b] : [b, a]
-  const gold = Math.min(8, Math.max(0, loser.cash))
+  const effective = attack ? attackPower : stance === 'avoid' ? strength - 1 : strength
+  const won = effective >= enemy
+  const gold = Math.min(8, Math.max(0, won ? b.cash : a.cash))
+  return {
+    outcome: won ? 'win' : 'loss',
+    stance,
+    strength: effective,
+    enemy,
+    injury: won ? (attack ? 2 : 0) : attack ? 3 : 2,
+    loot: won || !gold ? gold : -gold,
+  }
+}
+
+export function battle(a, b, stance = 'guard') {
+  const plan = previewBattle(a, b, stance)
+  if (plan.outcome === 'unavailable') {
+    return { winner: null, report: enemies(a, b) ? '一方无人能战，未交锋。' : '没有可交战的敌队。' }
+  }
+  if (plan.outcome === 'escape') {
+    return { winner: null, report: `${a.name}绕开了${b.name}，双方未交锋。` }
+  }
+
+  const won = plan.outcome === 'win'
+  const [winner, loser] = won ? [a, b] : [b, a]
+  const gold = Math.abs(plan.loot)
   loser.cash -= gold
   winner.cash += gold
 
@@ -116,12 +150,12 @@ export function battle(a, b, stance = 'guard') {
   for (const side of [a, b]) {
     for (const u of side.units) if (!u.wounded) u.xp++
   }
-  const hurt = woundFront(loser, attack && loser === a ? 3 : 2)
-  const attackerHurt = attack && winner === a ? woundFront(a, 2) : null
+  const hurt = woundFront(loser, won ? 2 : plan.injury)
+  const attackerHurt = won && plan.injury ? woundFront(a, plan.injury) : null
   const extra = attackerHurt ? `，强攻方${attackerHurt}也负伤` : ''
-  const action = attack ? '强攻' : avoid ? '绕行被截' : '防守'
+  const action = plan.stance === 'attack' ? '强攻' : plan.stance === 'avoid' ? '绕行被截' : '防守'
   return {
     winner: winner.id,
-    report: `${a.name}${action}（${strength} 对 ${right.power}），${winner.name}获胜夺得 ${gold} G，${loser.name}的${hurt}负伤${extra}。`,
+    report: `${a.name}${action}（${plan.strength} 对 ${plan.enemy}），${winner.name}获胜夺得 ${gold} G，${loser.name}的${hurt}负伤${extra}。`,
   }
 }

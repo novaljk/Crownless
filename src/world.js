@@ -3,6 +3,7 @@ import { createMarkets, goods, quote, trade, produce } from './market.js'
 import { createCompany, stats, recruit, roles, battle, upkeep } from './company.js'
 
 import { distance, marketTurn, configureSupply, considerSupply } from './freight.js'
+import { policies, hasRouteChoice, travelStep } from './march.js'
 export { proposal, requests } from './freight.js'
 const locations = Object.keys(towns)
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0)
@@ -58,6 +59,11 @@ export function createWorld() {
       blocks: 0,
       delays: 0,
       supplied: 0,
+      detours: 0,
+      waits: 0,
+      losses: 0,
+      injuries: 0,
+      escapes: 0,
     },
   }
 }
@@ -73,7 +79,16 @@ export function command(w, cmd) {
   if (!a) return false
   const { type, to, good, role, id } = cmd
   if (type === 'reserve') return configureSupply(w, a, cmd)
-  if (type === 'stance' && ['guard', 'attack', 'avoid'].includes(cmd.value)) {
+  if (type === 'lossOnly' && typeof cmd.value === 'boolean') {
+    a.lossOnly = cmd.value
+    return true
+  }
+  if (type === 'routing' && Object.hasOwn(policies, cmd.value)) {
+    if (a.routing !== cmd.value) a.leg = null
+    a.routing = cmd.value
+    return true
+  }
+  if (type === 'stance' && ['guard', 'attack', 'avoid', 'adaptive'].includes(cmd.value)) {
     a.stance = cmd.value
     return true
   }
@@ -110,6 +125,7 @@ export function command(w, cmd) {
     delete a.pending
     a.mode = type
   }
+  a.leg = null
   a.errand = null
   if (type !== 'trade') a.freight = null
   a.recovering = false
@@ -139,7 +155,6 @@ function work(w, a) {
 }
 
 function plan(w, a) {
-  if (!stats(a).ready) return null
   if (a.pending) {
     const { type, good, role } = a.pending
     const before = a.cash
@@ -202,14 +217,21 @@ function plan(w, a) {
 function encounter(w, a, b) {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
   if (!stats(a).ready || !stats(b).ready) return
+  const before = stats(a).wounded
   const result = battle(a, b, a.stance)
   const { winner, report } = result
   if (!winner) {
     a.cooldown = 2
-    note(w, report, a)
+    a.breakaway = 1
+    if (a.id === 'us') w.totals.escapes++
+    note(w, report + ' 下刻用于脱离追兵。', a)
     return
   }
   w.totals.fights++
+  if (a.id === 'us') {
+    w.totals.injuries += stats(a).wounded - before
+    if (winner === b.id) w.totals.losses++
+  }
   a.busy = b.busy = true
   a.cooldown = winner === b.id ? 6 : 2
   b.cooldown = winner === a.id ? 8 : 3
@@ -252,8 +274,19 @@ function finishHunt(w, p, q) {
 
 export function tick(w) {
   w.tick++
-  // Older saves have no freight counters.
-  for (const key of ['fees', 'blocks', 'delays', 'supplied']) w.totals[key] ??= 0
+  // Keep old local saves usable as new counters are added.
+  for (const key of [
+    'fees',
+    'blocks',
+    'delays',
+    'supplied',
+    'detours',
+    'waits',
+    'losses',
+    'injuries',
+    'escapes',
+  ])
+    w.totals[key] ??= 0
   const goals = {}
   const n = w.orderSize
   // All decisions use the same cooldown snapshot. A shift in who bids first
@@ -262,12 +295,19 @@ export function tick(w) {
   const waiting = new Set()
   const onErrand = new Set(w.actors.filter((a) => a.errand).map((a) => a.id))
   for (const a of w.actors) {
+    if (a.breakaway > 0) {
+      a.breakaway--
+      a.busy = true
+      waiting.add(a.id)
+    }
     if (a.stall > 0) {
       a.stall--
       a.busy = true
       waiting.add(a.id)
       w.totals.delays++
     }
+    if (!stats(a).ready) waiting.add(a.id)
+    if (waiting.has(a.id)) continue
     if (a.mode === 'hunt') {
       const target = byId(w, a.job.id)
       if (a.pos === target.pos) {
@@ -282,7 +322,13 @@ export function tick(w) {
     if (!a) continue
     goals[a.id] = waiting.has(a.id) ? null : (plan(w, a) ?? null)
     if (!waiting.has(a.id)) a.goal = goals[a.id]
-    if (goals[a.id] && a.goal !== a.pos) a.busy = true
+  }
+  // Resolve the leg after every company has planned. Keep a.goal as the destination.
+  for (const a of w.actors) {
+    if (waiting.has(a.id)) continue
+    if (hasRouteChoice(a) && a.routing && a.routing !== 'fast')
+      goals[a.id] = travelStep(w, a, a.goal, note)
+    if (goals[a.id] && goals[a.id] !== a.pos) a.busy = true
   }
 
   // Follow even during a rest between battles. Only a ready escort can bill
@@ -300,8 +346,9 @@ export function tick(w) {
       continue
     const m = byId(w, a.job.id)
     if (a.pos !== m.pos || escorts.has(m.id)) continue
-    goals[a.id] = a.goal = goals[m.id]
-    if (!a.goal || a.goal === a.pos) continue
+    goals[a.id] = goals[m.id]
+    a.goal = m.goal
+    if (!goals[m.id] || goals[m.id] === a.pos) continue
     a.busy = true
     escorts.set(m.id, { a, m, start: m.pos, eligible: !a.cooldown })
   }
