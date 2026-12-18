@@ -7,25 +7,11 @@ function bountyLabel(w, a, b) {
   if (order.through <= w.tick) return '已截止'
   return rewardFor(order, a) ? `赏 ${order.amount} G` : '仅追缴'
 }
-function bountyPanel(w, a, btn, compact = false) {
+function bountyPanel(w, a, btn) {
   const rows = rankBounties(w, a)
   const name = (id) => w.actors.find((b) => b.id === id)?.name ?? '未知队伍'
-  const valid = rows.filter((r) => !r.reason)
-  if (compact) {
-    if (!rows.length && a.mode !== 'patrol') return ''
-    const policy = a.mode === 'patrol' ? (a.bountyFirst ? '优先追赏' : '常规巡路') : '查看悬赏'
-    return `<div class="row"><span>${policy} · 可追 ${valid.length} / ${rows.length}</span>${btn('赏单与策略', 'tab', 'actors')}</div>`
-  }
-  const toggle = btn(
-    a.bountyFirst ? '优先追赏 · 开' : '优先追赏 · 关',
-    'bountyFirst',
-    '',
-    a.bountyFirst ? 'active' : '',
-  )
-  const hint = a.mode === 'patrol' ? '巡路中' : '切换至巡路后生效'
   return (
-    `<div class="sub"><h1>路上悬赏</h1>${toggle}</div>
- <p>${hint}。${a.bountyFirst ? '优先截住分货中的目标，再比每刻净赏。没有合适的赏单就照常追缴、就近巡路。' : '先追携货匪队，再找近敌或可领赏的远敌。'}本团已领 ${w.totals.playerRewards} G。</p>` +
+    `<div class="sub"><h3>路上悬赏</h3><span>本团已领 ${w.totals.playerRewards} G</span></div>` +
     (rows.length
       ? rows
           .map((r) => {

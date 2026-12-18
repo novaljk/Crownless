@@ -32,6 +32,7 @@ export function seize(w, victim, enemy) {
   const moved = transferCargo(victim, enemy)
   if (!moved.length) return ''
   w.totals.stolen += moved.length
+  if (victim.kind === 'merchant') w.totals.merchantStolen += moved.length
   if (victim.kind === 'player') w.totals.playerStolen += moved.length
   if (victim.salvage) {
     for (const good of moved) victim.salvage[good] = Math.min(victim.cargo[good], victim.salvage[good])

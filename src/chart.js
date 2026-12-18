@@ -75,6 +75,12 @@ export function render(w, focus, actorId, view) {
     const { x, y } = points[id]
     chart += `<circle pointer-events="none" cx="${x}" cy="${y}" r="14" fill="#b9311429" stroke="#b4341c" stroke-width="3"/>`
   }
+  if (view.intercept && points[view.intercept]) {
+    const { x, y } = points[view.intercept]
+    chart += `<g pointer-events="none" transform="translate(${x} ${y})" data-intercept="${view.intercept}"><title>预计拦截点 · ${points[view.intercept].name}</title>
+    <path d="M0 -26L26 0 0 26 -26 0Z" stroke="#fff4d5" stroke-width="7" fill="none"/>
+    <path d="M0 -26L26 0 0 26 -26 0Z" stroke="#006565" stroke-width="4" fill="none"/></g>`
+  }
   // Show the last completed retreat for one tick. No future route is revealed.
   for (const a of w.actors) {
     const move = a.retreat

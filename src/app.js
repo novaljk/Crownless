@@ -7,7 +7,9 @@ import { towns, points, route } from './map.js'
 import { render } from './chart.js'
 import { fightingLine, stats, roles, maxUnits, attackBonus } from './company.js'
 import { carePanel } from './care-view.js'
-import { bountyPanel, bountyLabel } from './bounty-view.js'
+import { bountyLabel } from './bounty-view.js'
+import { patrolBrief, patrolPanel, roadDefense } from './patrol-view.js'
+import { rankRelief } from './relief.js'
 import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
 import { forecast, travelView, roadPanel, stances } from './road-view.js'
@@ -208,10 +210,11 @@ function watchPanel(a, pos) {
               : '暂不能迎敌'
   return `<div class="card">
    <div class="sub"><h3>${assigned ? points[pos].name : '近七日货流'}</h3><strong>${status}</strong></div>
-   <h2>近七日 ${loads} 趟载货 · ${guarded} 趟有护卫</h2>
-   ${w.tick - w.raids?.[pos]?.tick < 28 ? '<p class="bad">' + time(w.raids[pos].tick) + ' · ' + w.raids[pos].name + '载货途经此处战败。</p>' : ''}
+   <h2>近七日 ${loads} 趟载货 · ${guarded} 趟过点有护</h2>
+   ${roadDefense(w, pos)}
+   ${w.tick - w.raids?.[pos]?.tick < 28 && (w.raids[pos].name === a.name || !w.roadOutcomes?.some((e) => e.tick === w.raids[pos].tick && e.pos === pos && e.outcome === 'loss')) ? '<p class="bad">' + time(w.raids[pos].tick) + ' · ' + w.raids[pos].name + '载货途经此处战败。</p>' : ''}
    <h3>${ground(a, pos)}</h3>
-   <p>蓝绿点至少半数有护卫，橙点落单居多，容易引来埋伏。</p>
+   <p>蓝绿点至少半数过点时有护卫，橙点落单居多。商匪对穿时，同到一格也可能漏防。</p>
    ${threats.map((b) => `<p>${b.name}距此一步内 · ${forecast(a, b, pos)}</p>`).join('')}
    <p>优先接敌，每日薪饷 ${a.units.length} G。自由驻守只收战利品和悬赏。</p>
    ${shiftPanel(a, pos, assigned)}</div>`
@@ -300,20 +303,20 @@ function activePlan(a) {
   }
   return ''
 }
-function plan(a) {
+function plan(a, risks) {
   const activity = activePlan(a)
   const deal = proposal(w, a, a.mode === 'supply' ? a.job : null)
   const stance = {
     guard: '同等战力可守胜，败方一人受伤。',
     attack: `战力加 ${attackBonus(a)}，取胜也有一人受伤。`,
     avoid: '斥候更多或战力高出 3 可脱离，耗一刻。否则减 1 迎战。',
-    adaptive: '能守则守，否则优先脱离，必要时强攻取胜。脱离会让商队自行接敌。',
+    adaptive: '能守则守，否则优先脱离，必要时强攻取胜。脱离后由在场守军或商队接敌。',
   }
   return `<div class="sub"><h1>${state(a)}</h1>${btn('定位本团', 'entity', 'us')}</div>
     <p>点城镇看行情，点旗帜追踪或护送，点路上圆点查货流和驻守。${a.shift ? `现在改派会损失 ${bond} G 押金。` : ''}</p>
     <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
     ${btn(modes.contract, 'mode', 'contract', a.mode === 'contract' ? 'wide active' : 'wide', a.mode === 'contract')}
-    ${bountyPanel(w, a, btn, true)}
+    ${patrolBrief(w, a, btn, risks)}
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
       .join('')}</div><p>${stance[a.stance]}</p>
@@ -423,20 +426,11 @@ function nearby(a) {
     .map((b) => btn(b.name, 'entity', b.id))
     .join(' ')
 }
-function actors(a) {
+function actors(a, risks) {
   const b = w.actors.find((v) => v.id === focus) ?? a
   return (
-    bountyPanel(w, a, btn) +
-    `<h1>路上的旗帜</h1><p>全境被劫 ${w.totals.stolen ?? 0} 件 · 夺回 ${w.totals.recovered ?? 0} · 销赃 ${w.totals.fenced ?? 0} · 在逃 ${w.actors.filter((o) => o.kind === 'raider').reduce((n, o) => n + load(o), 0)}</p>` +
-    w.actors
-      .map(
-        (
-          o,
-        ) => `<div class="row"><span class="${o.kind === 'raider' ? 'bad' : ''}">${o.name}<br><span class="muted">${points[o.pos].name} · 战力 ${stats(o).power}</span></span>
-    ${btn(bountyLabel(w, a, o), 'entity', o.id, b.id === o.id ? 'active' : '')}</div>`,
-      )
-      .join('') +
-    `<div class="card"><h2>${b.name}</h2><p>${state(b)} · 载货 ${load(b)}/${b.capacity} · 斥候 ${stats(b).scouts}</p>
+    (b.id !== a.id
+      ? `<div class="card"><h2>${b.name}</h2><p>${state(b)} · 载货 ${load(b)}/${b.capacity} · 斥候 ${stats(b).scouts}</p>
     ${forces(b)}${shipment(b)}
     ${
       b.kind === 'raider' && load(b)
@@ -447,7 +441,18 @@ function actors(a) {
         : ''
     }
     ${b.kind === 'raider' ? `<p>全队接战 · ${forecast(a, b, b.pos)}</p><p>${flankForecast(w, a, b)}</p>` : ''}
-    ${b.id === 'us' ? btn('指挥本团', 'tab', 'plan') : btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
+    ${btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
+      : '') +
+    patrolPanel(w, a, btn, risks) +
+    `<h1>路上的旗帜</h1><p>全境被劫 ${w.totals.stolen ?? 0} 件 · 夺回 ${w.totals.recovered ?? 0} · 销赃 ${w.totals.fenced ?? 0} · 在逃 ${w.actors.filter((o) => o.kind === 'raider').reduce((n, o) => n + load(o), 0)}</p>` +
+    w.actors
+      .map(
+        (
+          o,
+        ) => `<div class="row"><span class="${o.kind === 'raider' ? 'bad' : ''}">${o.name}<br><span class="muted">${points[o.pos].name} · 战力 ${stats(o).power}</span></span>
+    ${o.id === a.id ? btn('指挥本团', 'tab', 'plan') : btn(bountyLabel(w, a, o), 'entity', o.id, b.id === o.id ? 'active' : '')}</div>`,
+      )
+      .join('')
   )
 }
 function draw() {
@@ -469,6 +474,8 @@ function draw() {
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`)
     .join('')
   const view = travelView(w, a, tab === 'market' || tab === 'warehouse' ? selected : null)
+  const risks = tab === 'actors' || tab === 'plan' ? rankRelief(w, a) : []
+  if (tab === 'actors' || (a.mode === 'patrol' && a.reliefFirst)) view.intercept = risks[0]?.pos
   el('chart').innerHTML = render(w, selected, tab === 'actors' ? focus : 'us', view)
   el('road').innerHTML = roadPanel(a, view, btn)
   el('tabs').innerHTML = Object.entries(names)
@@ -482,7 +489,7 @@ function draw() {
     el('panel').innerHTML =
       tab === 'warehouse'
         ? depotPanel(w, a, selected, depotGood, btn)
-        : { plan, team, actors, market, rule: rulePanel }[tab](a)
+        : { plan, team, actors, market, rule: rulePanel }[tab](a, risks)
   el('filter').textContent = personal ? '查看全境' : '只看本团'
   el('journal').innerHTML =
     w.log
@@ -659,6 +666,7 @@ function start() {
         break
       case 'tab':
         tab = id
+        if (tab === 'actors') focus = 'us'
         if (tab === 'warehouse') {
           if (!towns[selected]) selected = Object.keys(w.depots ?? {})[0] ?? 'gray'
           following = false
@@ -715,8 +723,13 @@ function start() {
       case 'recall':
         command(w, { type: act, id: Number(id) })
         break
+      case 'patrolNormal':
+        command(w, { type: 'bountyFirst', value: false })
+        command(w, { type: 'reliefFirst', value: false })
+        break
+      case 'reliefFirst':
       case 'bountyFirst':
-        command(w, { type: act, value: !p().bountyFirst })
+        command(w, { type: act, value: true })
         break
       case 'reserveDuty':
         command(w, { type: act, value: !p().reserveDuty })

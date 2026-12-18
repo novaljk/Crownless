@@ -1,6 +1,8 @@
 import { raidTarget } from './raids.js'
 import { reportDefeat, settleBounty, advanceBounties, rewardFor } from './bounty.js'
 import { bestBounty } from './quarry.js'
+import { rankRelief } from './relief.js'
+import { startDefense, recordDefense, finishDefense, recordRoadOutcome } from './defense.js'
 import { carePolicies, careCaps, carePlan, treatmentQuote, treat } from './care.js'
 import { flankBattle } from './flank.js'
 import { flankPolicies, observe, resolveWithdrawals } from './pursuit.js'
@@ -92,6 +94,15 @@ export function createWorld() {
       playerRewards: 0,
       sold: 0,
       merchantSales: 0,
+      threats: 0,
+      crossThreats: 0,
+      playerStops: 0,
+      guardStops: 0,
+      crossStops: 0,
+      reliefStops: 0,
+      reliefTicks: 0,
+      merchantLoadedLosses: 0,
+      merchantStolen: 0,
       stolen: 0,
       recovered: 0,
       fenced: 0,
@@ -134,9 +145,11 @@ export function command(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
-  if (type === 'bountyFirst' && typeof cmd.value === 'boolean') {
-    a.bountyFirst = cmd.value
-    if (!cmd.value) delete a.quarry
+  if ((type === 'bountyFirst' || type === 'reliefFirst') && typeof cmd.value === 'boolean') {
+    a[type] = cmd.value
+    if (cmd.value) a[type === 'bountyFirst' ? 'reliefFirst' : 'bountyFirst'] = false
+    if (!a.bountyFirst) delete a.quarry
+    if (!a.reliefFirst) delete a.relief
     return true
   }
   if (type === 'care' && typeof cmd.value === 'string' && Object.hasOwn(carePolicies, cmd.value)) {
@@ -269,6 +282,7 @@ export function command(w, cmd) {
   a.bid = null
   a.haul = a.salvage = null
   delete a.quarry
+  delete a.relief
   a.tending = false
   if (type !== 'trade') a.packing = 0
   a.leg = null
@@ -346,7 +360,7 @@ function manageRoster(w, a) {
   return { goal: null }
 }
 
-function plan(w, a) {
+function plan(w, a, relief) {
   a.bid = null
   a.haul = null
   if (a.shift) return a.shift.pos
@@ -461,6 +475,11 @@ function plan(w, a) {
   if (a.mode === 'hunt') return byId(w, a.job.id)?.pos
   if (a.mode === 'escort') return byId(w, a.job.id).pos
   if (a.mode === 'rest') return null
+  if (relief && a.kind === 'player' && a.mode === 'patrol') {
+    a.relief = relief
+    w.totals.reliefTicks++
+    return relief.pos
+  }
   // Intercept laden raiders while they sort cargo. Signed watches stay put.
   if (a.mode === 'patrol' && a.kind === 'player' && a.bountyFirst) {
     const target = bestBounty(w, a, w.tick)
@@ -564,13 +583,19 @@ function encounter(w, a, b, flank = false) {
     extra = settleBounty(w, a, b)
     if (result.tactic !== 'line') extra += reclaim(w, a, b)
   } else {
-    if (loaded(a)) {
+    const laden = loaded(a)
+    if (laden) {
       w.raids ??= {}
       w.raids[towns[a.pos] ? b.pos : a.pos] = { tick: w.tick, name: a.name }
     }
     delay(w, a)
     extra = reportDefeat(w, a, b, pos)
+    const beforeTheft = w.totals.merchantStolen
     extra += seize(w, a, b)
+    if (laden && a.kind === 'merchant') {
+      w.totals.merchantLoadedLosses++
+      recordRoadOutcome(w, pos, a, b, 'loss', w.totals.merchantStolen - beforeTheft)
+    }
   }
   note(w, report + extra, a)
   return result
@@ -590,6 +615,10 @@ function finishHunt(w, p, q) {
 }
 
 export function tick(w) {
+  // Read the same closed-tick snapshot as the player, before purchases or new orders.
+  const player = byId(w, 'us')
+  const relief =
+    player?.mode === 'patrol' && player.reliefFirst ? rankRelief(w, player).find((r) => !r.reason) : null
   if (!w.accounts && w.tick % 4 === 0) closeAccounts(w, byId(w, 'us'))
   w.tick++
   // Keep old local saves usable as new counters are added.
@@ -617,6 +646,15 @@ export function tick(w) {
     'screens',
     'playerRewards',
     'merchantSales',
+    'threats',
+    'crossThreats',
+    'playerStops',
+    'guardStops',
+    'crossStops',
+    'reliefStops',
+    'reliefTicks',
+    'merchantLoadedLosses',
+    'merchantStolen',
     'stolen',
     'recovered',
     'fenced',
@@ -664,6 +702,7 @@ export function tick(w) {
   for (const a of w.actors) {
     if (a.tending) a.tending = false
     if (a.quarry) delete a.quarry
+    if (a.relief) delete a.relief
     if (a.sorting > 0) {
       a.sorting--
       a.sortingAt = w.tick
@@ -719,7 +758,7 @@ export function tick(w) {
   for (let i = 0; i < n; i++) {
     const a = w.actors.find((p) => p.priority === (i + w.tick - 1) % n)
     if (!a) continue
-    goals[a.id] = waiting.has(a.id) ? null : (plan(w, a) ?? null)
+    goals[a.id] = waiting.has(a.id) ? null : (plan(w, a, relief) ?? null)
     if (!waiting.has(a.id)) a.goal = goals[a.id]
   }
   // Resolve the leg after every company has planned. Keep a.goal as the destination.
@@ -757,7 +796,6 @@ export function tick(w) {
     escorts.set(m.id, { a, m, start: m.pos, eligible: !a.cooldown })
   }
 
-  const player = byId(w, 'us')
   const pinned = resolveWithdrawals(w, view, goals, waiting, note)
   awardShifts(w, goals, waiting, note)
   const shifts = w.actors.filter((a) => a.shift)
@@ -774,32 +812,32 @@ export function tick(w) {
     if (a.mode === 'hunt' && a.job.id === y) finishHunt(w, a, b)
     if (b.mode === 'hunt' && b.job.id === x) finishHunt(w, b, a)
   }
-  // Both merchant and escort see the same attacker. Resolve their contact
-  // once, including the case where the escort slips away without fighting.
+  const defense = startDefense(w, enemyPairs, starts)
+  // An escort gets first refusal. If it evades, the merchant keeps its
+  // ordinary priority so guards on the same contact can still intervene.
   const paired = new Set([...escorts.values()].map((e) => e.a.id))
-  const priority = (a) =>
-    escorts.get(a.id)?.eligible ? 4 : present.has(a) ? 3 : onDuty(a) ? (a.mode === 'watch' ? 2 : 1) : 0
+  if (escorts.size)
+    for (const [m, enemy] of enemyPairs) {
+      const e = escorts.get(m.id)
+      if (!e?.eligible || enemy.cooldown || enemy.recovering) continue
+      const result = encounter(w, e.a, enemy)
+      recordDefense(defense, e.a, enemy, result)
+      if (result?.winner === e.a.id) w.totals.blocks++
+      else {
+        e.eligible = false
+        if (result?.winner === enemy.id) delay(w, m)
+      }
+    }
+  const priority = (a) => (present.has(a) ? 3 : onDuty(a) ? (a.mode === 'watch' ? 2 : 1) : 0)
   enemyPairs.sort(([a], [b]) => priority(b) - priority(a))
   for (const [ally, enemy] of enemyPairs) {
     if (paired.has(ally.id) || enemy.cooldown) continue
     if (enemy.recovering && !onDuty(ally) && pursuits.get(ally.id) !== enemy.id) continue
-    const e = escorts.get(ally.id)
-    if (e?.eligible && !e.a.cooldown) {
-      const result = encounter(w, e.a, enemy)
-      if (result?.winner === e.a.id) {
-        w.totals.blocks++
-        continue
-      }
-      if (result?.winner === enemy.id) {
-        e.eligible = false
-        delay(w, ally)
-        continue
-      }
-    }
-    if (e) e.eligible = false
     const result = encounter(w, ally, enemy, ally === player && enemy === pinned)
+    recordDefense(defense, ally, enemy, result)
     if (ally.shift && (result?.winner === enemy.id || ally.breakaway)) failed.add(ally)
   }
+  finishDefense(w, defense)
   for (const a of shifts) serveShift(w, a, present.has(a), failed.has(a), note)
   for (const { a, m, start, eligible } of escorts.values()) {
     if (!eligible || m.pos === start || m.pos !== a.pos || !sum(m.cargo) || m.cash < m.units.length + 2)

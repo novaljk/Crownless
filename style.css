@@ -270,6 +270,9 @@ footer button {
   display: flex;
   gap: 6px;
 }
+.chips.patrol {
+  margin-top: 12px;
+}
 .chips button {
   flex: 1;
   padding: 7px 0;
