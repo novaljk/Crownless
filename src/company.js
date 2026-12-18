@@ -36,12 +36,18 @@ export function createCompany(id, name, pos, kind) {
   }
 }
 
+// At zero morale the original three places stay on duty. Beyond them only
+// paid positions fight. Equipment still travels with the company.
+export function fightingLine(actor) {
+  const limit = actor.morale === 0 ? Math.max(3, actor.lastPaid ?? 0) : actor.units.length
+  return actor.units.slice(0, limit).filter((u) => !u.wounded)
+}
+
 export function stats(actor) {
   let ready = 0
   let scouts = 0
   let power = 0
-  for (const u of actor.units) {
-    if (u.wounded > 0) continue
+  for (const u of fightingLine(actor)) {
     ready++
     if (u.role === 'scout') scouts++
     power += roles[u.role]?.power ?? 2
@@ -53,13 +59,14 @@ export function stats(actor) {
     ready,
     scouts,
     morale: actor.morale,
-    wounded: actor.units.length - ready,
+    wounded: actor.units.filter((u) => u.wounded > 0).length,
     wage: actor.units.length,
   }
 }
 
 export function recruit(actor, role) {
-  if (!Object.hasOwn(roles, role) || actor.units.length >= maxUnits) return false
+  if (!Object.hasOwn(roles, role) || actor.units.length + (actor.reserves?.length ?? 0) >= maxUnits)
+    return false
   const job = roles[role]
   if (actor.cash < job.price) return false
   actor.cash -= job.price
@@ -74,6 +81,7 @@ export function upkeep(actor, resting) {
   const due = actor.units.length
   const paid = Math.min(due, Math.max(0, actor.cash))
   actor.cash -= paid
+  actor.lastPaid = paid
   const change = paid < due ? -1 : resting ? 2 : 1
   actor.morale = Math.max(0, Math.min(maxMorale, actor.morale + change))
   for (const u of actor.units) {
@@ -83,8 +91,8 @@ export function upkeep(actor, resting) {
 }
 
 function woundFront(actor, days) {
-  const guard = actor.units.find((u) => !u.wounded && u.role === 'guard')
-  const target = guard ?? actor.units.find((u) => !u.wounded)
+  const line = fightingLine(actor)
+  const target = line.find((u) => u.role === 'guard') ?? line[0]
   target.wounded = days
   return target.name
 }
@@ -148,7 +156,7 @@ export function battle(a, b, stance = 'guard') {
 
   // Count participation before assigning this encounter's wounds.
   for (const side of [a, b]) {
-    for (const u of side.units) if (!u.wounded) u.xp++
+    for (const u of fightingLine(side)) u.xp++
   }
   const hurt = woundFront(loser, won ? 2 : plan.injury)
   const attackerHurt = won && plan.injury ? woundFront(a, plan.injury) : null

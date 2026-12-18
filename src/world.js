@@ -1,4 +1,7 @@
 import { raidTarget } from './raids.js'
+import { closeAccounts } from './accounts.js'
+import { standDown, recall, autoRecallCost } from './roster.js'
+import { startShift, serveShift, staffed, cancelShift } from './contracts.js'
 import { payrollResponse, muster, readyToReturn } from './muster.js'
 import { ambushPoint, recordTraffic, onDuty } from './traffic.js'
 import { towns, points, advance } from './map.js'
@@ -60,6 +63,8 @@ export function createWorld() {
       playerSales: 0,
       playerWins: 0,
       fees: 0,
+      contractPay: 0,
+      forfeits: 0,
       blocks: 0,
       delays: 0,
       supplied: 0,
@@ -82,6 +87,22 @@ export function command(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'renew' && a.mode === 'watch' && typeof cmd.value === 'boolean') {
+    a.job.contract = cmd.value
+    return true
+  }
+  if (type === 'reserveDuty' && typeof cmd.value === 'boolean') {
+    a.reserveDuty = cmd.value
+    if (!cmd.value && a.units.length >= 5) a.recovering = false
+    return true
+  }
+  if (type === 'standDown' || type === 'recall') {
+    if (!towns[a.pos] || !Number.isInteger(id)) return false
+    const unit = (type === 'standDown' ? standDown : recall)(a, { manual: true, index: id })
+    if (!unit) return false
+    note(w, unit.name + (type === 'standDown' ? '转入后备。' : '归队，花费 6 G。'), a)
+    return true
+  }
   if (type === 'reserve') return configureSupply(w, a, cmd)
   if (type === 'lossOnly' && typeof cmd.value === 'boolean') {
     a.lossOnly = cmd.value
@@ -130,6 +151,8 @@ export function command(w, cmd) {
     delete a.pending
     a.mode = type
   }
+  if (a.shift && !(type === 'watch' && cmd.contract === true && a.shift.pos === to))
+    cancelShift(w, a, note)
   a.leg = null
   a.errand = null
   if (type !== 'trade') a.freight = null
@@ -138,7 +161,7 @@ export function command(w, cmd) {
   a.goal = type === 'move' || type === 'watch' ? to : null
   a.job =
     type === 'watch'
-      ? { to }
+      ? { to, contract: cmd.contract === true }
       : type === 'supply'
         ? { to, good }
         : ['hunt', 'escort'].includes(type)
@@ -166,6 +189,45 @@ function work(w, a) {
   return null
 }
 
+function manageRoster(w, a) {
+  if (
+    !a.reserveDuty ||
+    a.kind !== 'player' ||
+    !['work', 'trade', 'watch', 'patrol', 'escort'].includes(a.mode) ||
+    a.shift ||
+    sum(a.cargo)
+  )
+    return false
+  const n = a.units.length
+  if (n >= 5 && a.cash < n * 3) a.recovering = true
+  if (a.recovering && n >= 5 && a.cash >= n * 3) a.recovering = false
+  if (a.recovering && n >= 5) {
+    if (!towns[a.pos]) return { goal: work(w, a) }
+    const u = standDown(a)
+    if (!u) return { goal: work(w, a) }
+    a.busy = true
+    note(w, '军饷吃紧，' + u.name + '暂入后备。', a)
+    return { goal: null }
+  }
+  if (a.recovering || !a.reserves?.length || a.mode === 'work') return false
+  // Return only with a buffer for travel and several bad trading days.
+  if (a.cash < autoRecallCost(a)) return false
+  if (!towns[a.pos]) {
+    if (a.mode === 'watch') {
+      const to = nearest(a.pos, locations)
+      const nights = Math.floor((w.tick - 1 + distance[a.pos][to]) / 4) - Math.floor((w.tick - 1) / 4)
+      if (a.cash >= autoRecallCost(a) + n * nights) return { goal: to }
+    }
+    return false
+  }
+  const u = recall(a)
+  if (!u) return false
+  a.busy = true
+  a.recalledAt = w.tick
+  note(w, '花 6 G 召回' + u.name + '，保留 ' + u.xp + ' 次参战经验。', a)
+  return { goal: null }
+}
+
 function plan(w, a) {
   if (a.pending) {
     const { type, good, role } = a.pending
@@ -188,6 +250,8 @@ function plan(w, a) {
     return null
   }
   if (a.errand) return marketTurn(w, a, note, work)
+  const roster = manageRoster(w, a)
+  if (roster) return roster.goal
   if (a.kind === 'guard' || a.kind === 'raider') {
     if (a.recovering) {
       const unit = towns[a.pos] && muster(a)
@@ -198,7 +262,10 @@ function plan(w, a) {
       }
       return work(w, a)
     }
-  } else if (['watch', 'patrol', 'trade', 'escort'].includes(a.mode)) {
+  } else if (
+    !a.shift &&
+    (['watch', 'patrol', 'trade', 'escort'].includes(a.mode) || (a.mode === 'work' && a.recovering))
+  ) {
     const wage = a.units.length
     if (a.cash >= wage * 6 || (a.mode === 'trade' && sum(a.cargo))) a.recovering = false
     else if (a.cash < wage * 4 && wage < 5) a.recovering = true
@@ -298,10 +365,13 @@ function finishHunt(w, p, q) {
 }
 
 export function tick(w) {
+  if (!w.accounts && w.tick % 4 === 0) closeAccounts(w, byId(w, 'us'))
   w.tick++
   // Keep old local saves usable as new counters are added.
   for (const key of [
     'fees',
+    'contractPay',
+    'forfeits',
     'blocks',
     'delays',
     'supplied',
@@ -378,6 +448,7 @@ export function tick(w) {
   for (const a of w.actors) {
     if (
       a.mode !== 'escort' ||
+      a.recalledAt === w.tick ||
       onErrand.has(a.id) ||
       a.errand ||
       a.recovering ||
@@ -394,6 +465,11 @@ export function tick(w) {
     escorts.set(m.id, { a, m, start: m.pos, eligible: !a.cooldown })
   }
 
+  const player = byId(w, 'us')
+  if (player?.job?.contract && !waiting.has(player.id) && goals.us === player.pos)
+    startShift(w, player, note)
+  const present = player && staffed(player) && !waiting.has(player.id)
+  const failures = w.totals.losses + w.totals.escapes
   const contacts = advance(w.actors, goals)
   recordTraffic(w, starts, escorts)
   const enemyPairs = []
@@ -430,6 +506,7 @@ export function tick(w) {
     if (e) e.eligible = false
     encounter(w, ally, enemy)
   }
+  if (player?.shift) serveShift(w, player, present, w.totals.losses + w.totals.escapes > failures, note)
   for (const { a, m, start, eligible } of escorts.values()) {
     if (!eligible || m.pos === start || m.pos !== a.pos || !sum(m.cargo) || m.cash < m.units.length + 2)
       continue
@@ -466,6 +543,7 @@ export function tick(w) {
         note(w, '薪饷不足，士气下降。可在聚落理货复业。', a)
       a.busy = false
     }
+    closeAccounts(w, player)
   }
   return w
 }

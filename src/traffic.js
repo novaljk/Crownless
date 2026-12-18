@@ -27,7 +27,11 @@ export function recordTraffic(w, starts, escorts) {
     )
       continue
     const guarded = patrols.some((b) => b !== a && b.pos === a.pos) || !!escorts.get(a.id)?.eligible
-    w.traffic.push({ tick: w.tick, pos: a.pos, guarded })
+    const trip =
+      a.kind === 'merchant' && Number.isInteger(a.freight?.loadedAt)
+        ? a.id + '/' + a.freight.loadedAt
+        : null
+    w.traffic.push({ tick: w.tick, pos: a.pos, guarded, trip })
   }
 }
 

@@ -1,8 +1,11 @@
+import { contractOffer, bond } from './contracts.js'
+import { recentAccounts } from './accounts.js'
+import { autoRecallCost } from './roster.js'
 import { trafficAt, onDuty } from './traffic.js'
 import { createWorld, tick, command, proposal, requests, modes } from './world.js'
 import { towns, points, route } from './map.js'
 import { render } from './chart.js'
-import { stats, roles, maxUnits } from './company.js'
+import { fightingLine, stats, roles, maxUnits } from './company.js'
 import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
 import { forecast, travelView, roadPanel, stances } from './road-view.js'
@@ -95,6 +98,41 @@ function rulePanel(a) {
     <p>空载到镇后检查库存，每次只照看一地一货。完成后恢复原命令，至少隔四刻才再次改派。更新不改变在途安排。</p>
     <span class="muted">累计保供 ${w.totals.supplied ?? 0} 份 · 护卫费 ${w.totals.fees ?? 0} G</span>`
 }
+function offersPanel(a) {
+  const list = Object.keys(points)
+    .map((pos) => ({ pos, offer: contractOffer(w, a, pos) }))
+    .filter(({ offer }) => offer?.terms && !offer.reason)
+    .sort((x, y) => y.offer.terms.pay - x.offer.terms.pay || y.offer.trips - x.offer.trips)
+  if (!list.length) return ''
+  return `<h3>可接守路委托 · 每班四刻</h3>${list
+    .slice(0, 3)
+    .map(
+      ({ pos, offer }) =>
+        `<div class="row"><span>${points[pos].name}<br>近七日商运 ${offer.trips} 趟</span>${btn(offer.terms.pay + ' G / 班', 'loc', pos)}</div>`,
+    )
+    .join('')}`
+}
+function shiftPanel(a, pos, assigned) {
+  const { trips, source, terms, next, reason } = contractOffer(w, a, pos)
+  const shift = a.shift?.pos === pos ? a.shift : null
+  const automatic = assigned && a.job.contract
+  const quote =
+    reason ||
+    `${towns[source].name}出价 ${terms.pay} G / 班 · ${terms.ready} 人可战，战力 ${terms.power}`
+  return `<div class="sub"><h3>守路委托</h3><strong>${automatic ? '自动接班' : '商运 ' + trips + ' 趟'}</strong></div>
+   ${
+     shift
+       ? `<h2>${towns[shift.source].name} · ${shift.pay} G · 已守 ${shift.served}/4 刻</h2>
+   <p>还剩 ${shift.through - w.tick} 刻，须有 ${shift.ready} 人可战、战力 ${shift.power}。押金 ${bond} G 已交。</p>`
+       : `<p class="${reason ? 'muted' : 'good'}">${quote}。${next ? `可战 ${next.ready} 人且战力 ${next.power} 可争取 ${next.pay} G。` : ''}</p>`
+   }
+   <p>到岗后自动接班。交 ${bond} G 押金，六刻内守足四刻领钱退押。败退、避战、离岗或超时没收押金。无单时照常驻守。</p>
+   <div class="grid">
+     ${assigned ? btn(shift ? '弃押撤岗' : '结束驻守', 'mode', 'rest') : btn('自由驻守', 'watch', pos)}
+     ${automatic ? btn(shift ? '本班后停接' : '停止接班', 'renew', pos) : btn('驻守并接班', 'contract', pos, 'gold')}
+   </div>
+   ${assigned ? `<p>累计驻守费 ${w.totals.contractPay ?? 0} G · 没收押金 ${w.totals.forfeits ?? 0} G</p>` : ''}`
+}
 function watchPanel(a, pos) {
   const { loads, guarded } = trafficAt(w, pos)
   const assigned = a.mode === 'watch' && a.job.to === pos
@@ -123,8 +161,8 @@ function watchPanel(a, pos) {
    <h2>近七日 ${loads} 趟载货 · ${guarded} 趟有护卫</h2>
    <p>蓝绿点至少半数有护卫，橙点落单居多，容易引来埋伏。</p>
    ${threats.map((b) => `<p>${b.name}距此一步内 · ${forecast(a, b)}</p>`).join('')}
-   <p>驻守期间优先接敌，每日薪饷 ${a.units.length} G。只收战利品与悬赏，无固定报酬。</p>
-   ${assigned ? btn('结束驻守', 'mode', 'rest', 'wide') : btn('驻守这里', 'watch', pos, 'wide gold')}</div>`
+   <p>优先接敌，每日薪饷 ${a.units.length} G。自由驻守只收战利品和悬赏。</p>
+   ${shiftPanel(a, pos, assigned)}</div>`
 }
 function forces(a) {
   if (!['raider', 'guard'].includes(a.kind)) return ''
@@ -190,7 +228,7 @@ function plan(a) {
     adaptive: '能守则守，否则优先脱离，必要时强攻取胜。脱离会让商队自行接敌。',
   }
   return `<div class="sub"><h1>${state(a)}</h1>${btn('定位本团', 'entity', 'us')}</div>
-    <p>点城镇看行情，点旗帜追踪或护送，点路上圆点查货流和驻守。</p>
+    <p>点城镇看行情，点旗帜追踪或护送，点路上圆点查货流和驻守。${a.shift ? `现在改派会损失 ${bond} G 押金。` : ''}</p>
     <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
@@ -206,7 +244,8 @@ function plan(a) {
         : '<p>暂时没有合算的去处。理货每天一班，市场付 5 G。</p>'
     }</div>`
     }
-    <p>${a.recovering ? '钱够六天薪饷后恢复原命令。' : '暂停时选好命令，按继续或走一刻。小队不足四日薪饷时可回城理货。'}</p>`
+    ${offersPanel(a)}
+    <p>${a.units.length >= 5 ? (a.reserveDuty ? '自动调动开启，空载且军饷不足三日时回城减员。' : '理货每天最多 5 G。可在队伍页开启自动调动后备。') : a.recovering ? '钱够六天薪饷后恢复原命令。' : '暂停时选好命令，按继续或走一刻。小队不足四日薪饷时可回城理货。'}</p>`
 }
 function market(a) {
   const m = w.markets[selected],
@@ -247,18 +286,43 @@ function market(a) {
   )
 }
 function team(a) {
-  const s = stats(a)
+  const past = recentAccounts(w)
+  const s = stats(a),
+    line = fightingLine(a),
+    reserves = a.reserves ?? [],
+    at = !!towns[a.pos]
+  const full = a.units.length + reserves.length >= maxUnits
   return `<div class="sub"><h1>无冠战团</h1><strong>士气 ${s.morale} / 3</strong></div>
-  <p>在册 ${a.units.length} 人，能出战 ${s.ready} 人。参战 3、10、25 次各加 1 战力。</p>
-  <table><tr><th>成员</th><th>参战</th><th>状态</th><th></th></tr>${a.units.map((u, i) => `<tr><td>${u.name}</td><td>${u.xp}</td><td class="${u.wounded ? 'bad' : 'good'}">${u.wounded ? '伤休 ' + u.wounded + ' 日' : '就绪'}</td><td>${i ? btn('遣散', 'dismiss', i, '', !!u.wounded || !towns[a.pos] || load(a) > a.capacity - roles[u.role].capacity) : ''}</td></tr>`).join('')}</table>
-  <h3>当地招募 · 每人日薪 1 G</h3>
+  <p>在册 ${s.wage} · 后备 ${reserves.length} · 余钱可付 ${Math.floor(a.cash / s.wage)} 日薪饷。${a.shortfall ? `昨夜少付 ${a.shortfall} G。` : ''}士气归零时，前三席之外欠薪者停战。</p>
+  ${
+    past
+      ? `<div class="sub"><h3>近 ${past.days} 日收支</h3><strong class="${past.cash < 0 ? 'bad' : 'good'}">${past.cash > 0 ? '+' : ''}${past.cash} G</strong></div>
+   <p>驻守费 ${past.watch} · 押金损失 ${past.lost} · 护卫费 ${past.fees}<br>发薪 ${past.paid} · 未付 ${past.unpaid}。计入未退押金，货物未折价。</p>`
+      : ''
+  }
+  <div class="card">
+    <div class="sub"><h3>自动调动后备</h3>${btn(a.reserveDuty ? '已开启' : '已关闭', 'reserveDuty', '', a.reserveDuty ? 'active' : '')}</div>
+    <p>五人起不足三日薪，空载回城逐人转后备。钱够付归队费和十日新薪时再召回。留城谋生不自动召回。</p>
+    ${reserves.length ? `<p>后备不领薪，保留经验。${a.reserveDuty ? '下次自动召回需 ' + autoRecallCost(a) + ' G。' : ''}</p>` : ''}
+    ${reserves.map((u, i) => `<div class="row"><span>${u.name} · 参战 ${u.xp} 次</span>${btn('6 G 归队', 'recall', i, '', !at || a.cash < 6)}</div>`).join('')}
+  </div>
+  <table><tr><th>成员</th><th>参战</th><th>状态</th><th>调动</th></tr>${a.units
+    .map((u, i) => {
+      const disabled =
+        !at || !!u.wounded || u.role === 'leader' || load(a) > a.capacity - roles[u.role].capacity
+      const condition = u.wounded ? '伤休 ' + u.wounded + ' 日' : line.includes(u) ? '就绪' : '停战'
+      return `<tr><td>${u.name}</td><td>${u.xp}</td><td class="${line.includes(u) ? 'good' : 'bad'}">${condition}</td><td>${i ? btn('休役', 'standDown', i, '', disabled || s.wage <= 3 || s.wounded >= s.wage - 1) + ' ' + btn('遣散', 'dismiss', i, '', disabled) : ''}</td></tr>`
+    })
+    .join('')}</table>
+  <p>城内可休役，至少保留三人。参战 3、10、25 次各加 1 战力，整日休整可多恢复一天伤势。</p>
+  <h3>当地招募 · 在册和后备共 ${s.wage + reserves.length}/${maxUnits}</h3>
   ${Object.entries(roles)
     .map(
       ([k, r]) =>
-        `<div class="row"><span>${r.name} · 战力 +${r.power} ${r.capacity ? '运力 +' + r.capacity : k === 'scout' ? '侦察 +1' : ''}</span>${btn(r.price + ' G　招募', 'recruit', k, '', !towns[a.pos] || a.cash < r.price || a.units.length >= maxUnits)}</div>`,
+        `<div class="row"><span>${r.name} · 战力 +${r.power} ${r.capacity ? '运力 +' + r.capacity : k === 'scout' ? '侦察 +1' : ''}</span>${btn(r.price + ' G　招募', 'recruit', k, '', !at || a.cash < r.price || full)}</div>`,
     )
     .join('')}
-  <p>${towns[a.pos] ? '招募花一刻并结束当前安排。新日薪 ' + (s.wage + 1) + ' G，理货每天最多 5 G。' : '需先到达城镇才能招募。'}未出勤的整日可多恢复一天伤势。</p>`
+  <p>${at ? '招募花一刻并结束当前安排，新日薪 ' + (s.wage + 1) + ' G。理货每天最多 5 G。' : '需先到达聚落才能调动或招募。'}</p>`
 }
 function nearby(a) {
   return w.actors
@@ -485,6 +549,22 @@ function start() {
         selected = id
         following = false
         tab = 'market'
+        break
+      case 'contract':
+        if (command(w, { type: 'watch', to: id, contract: true })) {
+          tab = 'plan'
+          following = true
+        }
+        break
+      case 'renew':
+        command(w, { type: 'renew', value: false })
+        break
+      case 'standDown':
+      case 'recall':
+        command(w, { type: act, id: Number(id) })
+        break
+      case 'reserveDuty':
+        command(w, { type: act, value: !p().reserveDuty })
         break
       case 'lossOnly':
         command(w, { type: act, value: !p().lossOnly })

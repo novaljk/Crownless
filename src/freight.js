@@ -113,6 +113,7 @@ export function supplyCheck(w, a, rule = a.reserve, at = w.tick + 1) {
   if (!a.units.some((u) => !u.wounded)) return { reason: '无人可出勤' }
   if (sum(a.cargo)) return { reason: '先清空现有货舱' }
   const wage = a.units.length
+  if (a.reserveDuty && wage >= 5 && a.cash < wage * 3) return { reason: '先回城调动后备' }
   if (a.mode !== 'work' && wage < 5 && a.cash < wage * (a.recovering ? 6 : 4))
     return { reason: '先补足薪饷' }
   if (!towns[a.pos]) return { reason: '到下一座聚落时再查' }

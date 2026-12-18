@@ -7,6 +7,7 @@
     "test": "node --test",
     "routes": "node route-study.js",
     "patrols": "node patrol-study.js",
+    "payroll": "node payroll-study.js",
     "simulate": "node simulate.js"
   }
 }
