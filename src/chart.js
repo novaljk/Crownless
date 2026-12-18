@@ -1,0 +1,86 @@
+import { towns, roads, points, route } from './map.js'
+const colors = { player: '#e7ac40', merchant: '#267667', guard: '#426198', raider: '#a6422a' }
+function land() {
+  let seed = 7
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const ranges = [
+    [76, 70, 85, 60],
+    [400, 39, 125, 38],
+    [800, 338, 130, 85],
+    [524, 457, 90, 42],
+    [229, 523, 80, 48],
+  ]
+  let terrain = ''
+  for (const [cx, cy, dx, dy] of ranges)
+    for (let i = 0; i < 28; i++) {
+      const x = cx + (rand() - 0.5) * dx * 2,
+        y = cy + (rand() - 0.5) * dy * 2,
+        r = 8 + rand() * 14
+      terrain += `<g transform="translate(${x} ${y}) scale(${r / 16})" stroke="#776948" stroke-width="1.2"><path fill="#cbbb91" d="M-16 9L0 -12 17 9"/><path fill="#998961" d="M0 -12L17 9 5 4 0 7Z"/><path d="M-6 -4L0 -12 7 -3 1 -6 -2 -3Z" fill="#f6edce" stroke="none"/></g>`
+    }
+  for (const [cx, cy] of [
+    [127, 130],
+    [540, 175],
+    [604, 399],
+    [262, 350],
+    [790, 532],
+    [48, 492],
+    [341, 144],
+    [710, 260],
+    [46, 196],
+  ]) {
+    for (let i = 0; i < 40; i++) {
+      const x = cx + (rand() + rand() - 1) * 73,
+        y = cy + (rand() + rand() - 1) * 43
+      terrain += `<path transform="translate(${x} ${y})" d="M0 3V-1H-5L0-11 5-1H0" fill="#72805a" stroke="#536842"/>`
+    }
+  }
+  const river = 'M566 -15Q609 95 531 141T501 284 Q552 342 459 400T442 590'
+  const paths = roads
+    .map(([a, b]) => `M${towns[a].x} ${towns[a].y}L${towns[b].x} ${towns[b].y}`)
+    .join('')
+  return `<defs>
+    <radialGradient id="paper"><stop stop-color="#f4e8c6"/><stop offset="1" stop-color="#d3c499"/></radialGradient>
+    <filter id="grain"><feTurbulence baseFrequency=".48" numOctaves="3" seed="88" type="fractalNoise"/></filter>
+    </defs>
+    <rect width="900" height="570" fill="url(#paper)"/>
+    <path fill="#94a375" opacity=".28" d="M0 200 Q120 110 253 181 T518 143 T900 61 V0H0ZM0 383Q146 410 203 356T436 391 T664 348 T900 298 V570 H0Z"/>
+    <g opacity=".74">${terrain}</g>
+    <g fill="none"><path d="${river}" stroke="#b1ae84" stroke-width="20"/><path d="${river}" stroke="#81aaa5" stroke-width="14"/><path d="${river}" stroke="#b4cfc2" stroke-width="2"/>
+    <path d="M900 391Q722 314 631 350T505 360" stroke="#81aaa5" stroke-width="7"/>
+    <path d="${paths}" stroke="#fae4ac" stroke-width="8"/><path d="${paths}" stroke="#826941" stroke-width="2" stroke-dasharray="6 4"/></g>
+    <rect width="900" height="570" filter="url(#grain)" opacity=".2"/>
+    <rect x="10" y="10" width="880" height="550" fill="none" stroke="#78643e" stroke-width="2" opacity=".46"/>
+    <g transform="translate(834 63)" fill="#61593d" text-anchor="middle" font-family="Georgia"><circle r="20" stroke="currentColor" fill="none"/><path d="M0 -27L7 0 0 27 -7 0ZM-27 0L0 -6 27 0 0 6"/><path d="M0 -27L7 0H0L-7 0 0 27" fill="#f5e5b9"/><text y="-30">N</text></g>
+    <g fill="#756442" font-family="SimSun,serif" font-size="17" letter-spacing="6"><text x="394" y="112">黑松谷</text><text x="623" y="188" transform="rotate(-19 623 188)">旧王大道</text><text x="32" y="536" font-size="20" font-weight="bold">冬哨边境</text></g>`
+}
+const base = land()
+export function render(w, focus) {
+  let chart = base
+  const player = w.actors.find((a) => a.id === 'us')
+  if (player.goal) {
+    const ids = [player.pos, ...route(player.pos, player.goal)]
+    chart += `<polyline points="${ids.map((id) => points[id].x + ',' + points[id].y).join(' ')}" fill="none" stroke="#a5640e" stroke-width="5"/>`
+  }
+  for (const [id, { name, x, y }] of Object.entries(points)) {
+    const large = ['gray', 'fort', 'iron'].includes(id)
+    const selected = id === focus
+    const label = towns[id]
+      ? `<circle class="rim" r="${large ? 21 : 16}" fill="${selected ? '#704c22' : '#344941'}" stroke="#f4db97" stroke-width="2.5"/>
+      <path fill="#ffedbc" d="${large ? 'M-12 10V-10H-8V-6H-4V-10H0V-6H4V-10H8V-6H12V10H3V4A3 3 0 0 0 -3 4V10Z' : 'M-11 -1L0 -10 11 -1H8V7H2V1H-2V7H-8V-1Z'}"/>
+      <rect x="-40" y="23" width="80" height="27" fill="#fbf0cb" rx="4" stroke="#a59161"/>
+      <text text-anchor="middle" fill="#302f22" font-size="18" font-weight="bold" y="43">${name}</text>`
+      : '<circle class="rim" r="5" stroke="#644a30" fill="#fae4b2" stroke-width="2"/>'
+    chart += `<g role="button" tabindex="0" data-act="loc" data-id="${id}" aria-label="${name}" transform="translate(${x} ${y})"><title>${name}</title>
+      <circle r="19" fill="transparent"/>${selected ? '<circle r="26" stroke="#a8691e" stroke-width="3" fill="none"/>' : ''}${label}</g>`
+    const group = w.actors.filter((a) => a.pos === id)
+    group.forEach((a, i) => {
+      const dy = towns[id] ? -39 : -21
+      const dx = (id === 'iron-pine-1' ? -32 : 0) + (i - (group.length - 1) / 2) * 32
+      chart += `<g role="button" tabindex="0" transform="translate(${x + dx} ${y + dy})" data-act="entity" data-id="${a.id}" aria-label="${a.name}"><title>${a.name} · ${name}</title>
+      <path class="rim" d="M-14 -15H14V7L0 17 -14 7Z" fill="${colors[a.kind]}" stroke="#fff2c7" stroke-width="2"/>
+      <text y="6" font-size="16" font-weight="bold" fill="${a.id === 'us' ? '#352814' : 'white'}" text-anchor="middle">${a.id === 'us' ? '我' : a.name[0]}</text></g>`
+    })
+  }
+  return `<svg viewBox="0 0 900 570" xmlns="http://www.w3.org/2000/svg" aria-label="冬哨边境地图">${chart}</svg>`
+}

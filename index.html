@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>无冠战团 · Crownless</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <div class="brand">
+          <svg viewBox="0 0 38 44" width="38" height="44" aria-hidden="true">
+            <path fill="#d8b169" d="M1 3h36v23L19 43 1 26Z" />
+            <path fill="#1c302e" d="M3 5h32v20L19 40 3 25Z" />
+            <path fill="#f0cd81" d="M7 11l8 6 4-10 4 10 8-6-4 13H11Zm5 16h14l-7 7Z" />
+          </svg>
+          <div>无冠战团<small>CROWNLESS</small></div>
+        </div>
+        <div id="date"></div>
+        <div class="controls">
+          <button id="run" data-act="run" class="gold">▶ 继续</button>
+          <button data-act="step">走一刻</button><button data-act="day">走一天</button>
+          <select id="speed" aria-label="推进速度">
+            <option value="150000">慢行 · 150 秒</option>
+            <option value="5000">常速 · 5 秒</option>
+            <option value="1000">快进 · 1 秒</option>
+          </select>
+        </div>
+      </div>
+    </header>
+    <main>
+      <div id="status" class="status"></div>
+      <div class="layout">
+        <section class="map">
+          <div id="chart"></div>
+          <div class="key">
+            <span>◆ 本团</span><span>◆ 商旅</span><span>◆ 巡卫</span><span>◆ 敌对</span
+            ><span>路点间一步一刻</span>
+          </div>
+        </section>
+        <aside>
+          <nav id="tabs"></nav>
+          <div id="panel"></div>
+        </aside>
+      </div>
+      <section class="bottom">
+        <div>
+          <div class="sub">
+            <h2>边境动向</h2>
+            <button data-act="filter" id="filter">只看本团</button>
+          </div>
+          <div id="journal"></div>
+        </div>
+        <div>
+          <h2>边境供给</h2>
+          <div id="supply"></div>
+        </div>
+      </section>
+      <footer><span id="saved"></span><button data-act="reset">重开世界</button></footer>
+    </main>
+    <script type="module" src="src/app.js"></script>
+  </body>
+</html>
