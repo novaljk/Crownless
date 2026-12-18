@@ -248,6 +248,42 @@
 .joint-pick {
   display: inline-block;
 }
+.convoy-risk,
+.convoy {
+  padding: 10px 12px;
+  border: 1px solid #586d59;
+  background: #192e2d;
+  border-radius: 7px;
+  margin: 8px 0;
+  line-height: 1.55;
+  font-size: 14px;
+}
+.convoy-risk b,
+.cargo-risk {
+  color: var(--gold);
+}
+.convoy-switch {
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.convoy-switch button {
+  flex: 1 0 auto;
+  font-size: 14px;
+  padding: 5px;
+}
+.cart-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #112020;
+  border-radius: 4px;
+  padding: 4px;
+  font-size: 13px;
+}
+#fight:has(.cart-strip) {
+  max-height: 100%;
+  overflow: auto;
+}
 .drill-offer {
   background: #223d39 !important;
 }

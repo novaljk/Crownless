@@ -110,6 +110,7 @@ function endFight(w, event, a, b, summary) {
   settleArmy(r.them, b)
   w.battles ??= []
   w.battles.unshift(r)
+  const cover = lastConvoy(w)
   if (w.battles.length > 12) {
     const past = w.battles.pop()
     if (past.support) w.pastJoint = [past, ...(w.pastJoint ?? [])].slice(0, 2)
@@ -117,11 +118,21 @@ function endFight(w, event, a, b, summary) {
   // Keep only the two newest joint fights across both lists. Never
   // duplicate a report in the save, even across an offline catch-up.
   if (w.pastJoint?.length) w.pastJoint = jointReports(w).filter((f) => !w.battles.includes(f))
+  if (cover && !w.battles.includes(cover) && !w.pastJoint?.includes(cover)) w.pastConvoy = cover
+  else delete w.pastConvoy
+}
+export function lastConvoy(w) {
+  return (
+    w.battles?.find((r) => r.convoy?.commit) ??
+    w.pastJoint?.find((r) => r.convoy?.commit && r.tick > (w.pastConvoy?.tick ?? 0)) ??
+    w.pastConvoy
+  )
 }
 export function jointReports(w) {
   return [...(w.battles ?? []).filter((r) => r.support), ...(w.pastJoint ?? [])].slice(0, 2)
 }
 export function reportAt(w, tick) {
+  if (w.pastConvoy && w.pastConvoy.tick === tick) return w.pastConvoy
   return w.battles?.find((r) => r.tick === tick) ?? w.pastJoint?.find((r) => r.tick === tick)
 }
 export { beginFight, endFight }

@@ -118,6 +118,8 @@ export function absenceView(data, w) {
   if (delta('injuries')) alerts.push('新伤 ' + delta('injuries') + ' 人次')
   if (end.wounds.length) alerts.push('仍负伤 · ' + end.wounds.map(escape).join('、'))
   else if (start.wounds.length || delta('injuries')) alerts.push('当前无人负伤')
+  if (delta('escortLosses'))
+    alerts.push('护送目标失守 ' + delta('escortLosses') + ' 次，丢货 ' + delta('escortLost') + ' 件')
   if (delta('playerStolen')) alerts.push('被劫 ' + delta('playerStolen') + ' 件')
   if (data.unpaid) alerts.push('未付军饷 ' + data.unpaid + ' G')
   if (alerts.length) lines.push('<b class="bad">' + alerts.join(' · ') + '</b>')
@@ -131,6 +133,17 @@ export function absenceView(data, w) {
     .map((k) => terrainNames[k])
   if (unlocks.length) lines.push('<strong>' + unlocks.join('、') + '首胜 · 可设置按地形布阵</strong>')
   if (delta('escapes')) result.push('脱离 ' + delta('escapes') + ' 次')
+  if (delta('regroupTicks')) result.push('商车等候 ' + delta('regroupTicks') + ' 刻')
+  if (delta('convoyCommits'))
+    result.push(
+      '临时求胜 ' +
+        delta('convoyCommits') +
+        ' 次，救车 ' +
+        delta('convoySaves') +
+        ' 次（免劫基价 ' +
+        delta('convoyValue') +
+        ' G，不计收入）',
+    )
   if (delta('playerJoint'))
     result.push('遭合击 ' + delta('playerJoint') + ' 次，截援 ' + delta('playerCuts') + ' 次')
   if (delta('playerBlocked')) result.push('拦下援兵 ' + delta('playerBlocked') + ' 人次')

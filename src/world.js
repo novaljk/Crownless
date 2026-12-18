@@ -1,3 +1,4 @@
+import { holdDeparture, convoyOrders, decideCover, resolveCover } from './cover.js'
 import { responses, settleJoint, jointPlan, meetingPlan, contactAlly } from './joint.js'
 import { orderFormation, creditTerrain } from './formations.js'
 import { setSkill } from './combat-skill.js'
@@ -152,13 +153,49 @@ function note(w, text, actor) {
 // Orders are replaceable until the next tick. No resource changes on preview.
 export function command(w, cmd) {
   const ok = applyCommand(w, cmd)
-  if (ok) syncAutomation(w, byId(w, 'us'))
+  if (ok) {
+    const a = byId(w, 'us')
+    if (
+      a.coverOnce &&
+      (a.mode !== a.coverOnce.mode || a.job?.id !== a.coverOnce.target || cmd.type === 'convoy')
+    )
+      delete a.coverOnce
+    syncAutomation(w, a)
+  }
   return ok
 }
 function applyCommand(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'coverOnce') {
+    if (id === null) {
+      delete a.coverOnce
+      return true
+    }
+    if (
+      !['escort', 'patrol', 'watch', 'contract'].includes(a.mode) ||
+      (a.mode === 'escort' && a.job.id !== id) ||
+      cmd.tick !== w.tick + 1 ||
+      !rankRelief(w, a).some((row) => row.eta === 1 && row.merchant === id && row.enemy === cmd.enemy)
+    )
+      return false
+    a.coverOnce = { tick: cmd.tick, id, enemy: cmd.enemy, mode: a.mode, target: a.job?.id }
+    return true
+  }
+  if (type === 'stayLoaded' && typeof cmd.value === 'boolean') {
+    a.stayLoaded = cmd.value
+    if (a.mode === 'escort' && a.stayLoaded) a.haul = null
+    return true
+  }
+  if (type === 'regroup' && typeof cmd.value === 'boolean') {
+    a.regroup = cmd.value
+    return true
+  }
+  if (type === 'convoy' && typeof cmd.value === 'string' && Object.hasOwn(convoyOrders, cmd.value)) {
+    a.convoy = cmd.value
+    return true
+  }
   if (type === 'formation') return orderFormation(a, cmd)
   if (type === 'skill') return setSkill(a, cmd.value)
   if (type === 'mastery') return upgradeMastery(w, a, id, note)
@@ -561,7 +598,7 @@ function plan(w, a, relief) {
   return circuit[a.waypoint]
 }
 
-function encounter(w, a, b, flank = false, contact = '遭遇', ally) {
+function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, escorted) {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
   if (!stats(a).ready || !stats(b).ready) return
   const before = stats(a).wounded
@@ -569,13 +606,16 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally) {
   const pos = fieldPoint(a.pos, b.pos)
   const day = Math.ceil(w.tick / 4)
   const lonePower = ally && stats(b).power
-  const joint = ally && jointPlan(a, b, ally, pos, w.counter)
+  const cover = decideCover(w, defense, a, b, escorted, flank, pos, ally)
+  const orders = cover?.commit ? { ...a, stance: 'press' } : a
+  const joint = ally && jointPlan(orders, b, ally, pos, w.counter)
   const enemy = joint?.enemy ?? b
-  const front = joint?.front ?? a
+  const front = joint?.cut ? joint.front : a
   const trace =
-    a.id === 'us' ? beginFight(w, a, enemy, pos, flank, contact, front === a ? null : front) : null
-  const interception = flank && flankBattle(a, b, a.stance, pos, day)
-  const result = interception || battle(front, enemy, a.stance, pos, day)
+    a.id === 'us' ? beginFight(w, orders, enemy, pos, flank, contact, front === a ? null : front) : null
+  if (cover) trace.record.convoy = cover
+  const interception = flank && flankBattle(a, b, orders.stance, pos, day)
+  const result = interception || battle(front, enemy, orders.stance, pos, day)
   const { winner } = result
   const assembly = joint ? settleJoint(w, a, b, ally, joint, pos, trace, winner, lonePower) : ''
   if (interception) {
@@ -583,6 +623,7 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally) {
     if (winner === a.id) w.totals.flankWins++
   }
   const report =
+    (cover?.commit ? '为' + cover.name + '临时改用求胜。' : '') +
     assembly +
     (interception ? '一名卫士包抄封路，余部接敌。' : '') +
     (result.tactic ? terrainNames[terrainAt(pos)] + ' · ' : '') +
@@ -824,6 +865,7 @@ export function tick(w) {
     if (!waiting.has(a.id)) a.goal = goals[a.id]
   }
   if (onErrand.has('us') || player?.errand) w.totals.supplyTicks++
+  if (!onErrand.has('us')) holdDeparture(w, player, goals, waiting, note)
   // Resolve the leg after every company has planned. Keep a.goal as the destination.
   for (const a of w.actors) {
     if (waiting.has(a.id)) continue
@@ -909,7 +951,16 @@ export function tick(w) {
     for (const [m, enemy] of enemyPairs) {
       const e = escorts.get(m.id)
       if (!e?.eligible || enemy.cooldown || enemy.recovering) continue
-      const result = encounter(w, e.a, enemy, false, '护送' + e.m.name, assistance?.(e.a, enemy))
+      const result = encounter(
+        w,
+        e.a,
+        enemy,
+        false,
+        '护送' + e.m.name,
+        assistance?.(e.a, enemy),
+        defense,
+        m,
+      )
       recordDefense(defense, e.a, enemy, result)
       if (result?.winner === e.a.id) w.totals.blocks++
       else {
@@ -935,11 +986,13 @@ export function tick(w) {
             ? '迎面拦截'
             : '野外交锋',
       assistance?.(ally, enemy),
+      defense,
     )
     recordDefense(defense, ally, enemy, result)
     if (ally.shift && (result?.winner === enemy.id || ally.breakaway)) failed.add(ally)
   }
   finishDefense(w, defense)
+  resolveCover(w, player, starts, escorts)
   if (w.lastDefense?.tick === w.tick && w.battles?.[0]?.tick === w.tick)
     w.battles[0].defense = w.lastDefense.text
   for (const a of shifts) serveShift(w, a, present.has(a), failed.has(a), note)
@@ -948,6 +1001,7 @@ export function tick(w) {
       continue
     m.cash -= 2
     a.cash += 2
+    if (w.battles?.[0]?.tick === w.tick && w.battles[0].convoy?.id === m.id) w.battles[0].convoy.fee = 2
     w.totals.fees += 2
     note(w, m.name + '支付随车护卫费 2 G。', a)
   }

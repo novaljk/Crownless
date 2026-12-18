@@ -63,12 +63,20 @@ export function reclaim(w, winner, enemy) {
   return ' ' + winner.name + '夺回' + cargoList(moved) + '。'
 }
 
+export function spoilsOffer(w, a) {
+  const cargo = a.kind === 'raider' && a.mode === 'raid' ? a.cargo : a.salvage
+  if (!cargo || !loaded({ cargo })) return null
+  return proposal(w, { ...a, freight: null, cargo }, null, false)
+}
+
 // No new purchases. Only an actual acceptance at the market yields coin.
 export function sellSpoils(w, a, note) {
   const fencing = a.kind === 'raider' && a.mode === 'raid'
-  const cargo = fencing ? a.cargo : a.salvage
-  if (!cargo || !loaded({ cargo })) return null
-  const deal = proposal(w, { ...a, freight: null, cargo }, null, false)
+  if (a.stayLoaded && a.mode === 'escort' && a.salvage) {
+    const cart = w.actors.find((x) => x.id === a.job?.id)
+    if (cart && loaded(cart)) return null
+  }
+  const deal = spoilsOffer(w, a)
   if (!deal?.loaded) return null
   const { to, good, count } = deal
   if (a.pos !== to) {

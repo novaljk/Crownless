@@ -19,6 +19,10 @@ function snapshot(w, a) {
     wins: t.playerWins ?? 0,
     losses: t.losses ?? 0,
     fees: t.fees ?? 0,
+    captured: t.capturedGold ?? 0,
+    rewards: t.playerRewards ?? 0,
+    spoils: t.spoilsIncome ?? 0,
+    lostGold: t.lostGold ?? 0,
     pay: t.contractPay ?? 0,
     worked: a.lastShift ?? 0,
     stolen: t.playerStolen ?? 0,
@@ -131,7 +135,23 @@ export function finishAutomation(w, a) {
     cycles,
     now.supplied - prev.supplied,
   )
+  if (w.lastRegroup?.tick === w.tick) run.regroupTicks = (run.regroupTicks ?? 0) + 1
+  if (w.lastEscortLoss?.tick === w.tick) {
+    run.lastLoss = w.lastEscortLoss
+    run.lossesOnRoad = [run.lastLoss, ...(run.lossesOnRoad ?? [])].slice(0, 3)
+    run.escortLosses = (run.escortLosses ?? 0) + 1
+    run.escortLost = (run.escortLost ?? 0) + run.lastLoss.stolen
+  }
   const r = w.battles?.[0]
+  if (r?.tick === w.tick && r.convoy?.commit) {
+    run.convoyCommits = (run.convoyCommits ?? 0) + 1
+    run.convoySaves = (run.convoySaves ?? 0) + Number(r.convoy.saved)
+    run.convoyValue = (run.convoyValue ?? 0) + (r.convoy.saved ? r.convoy.value : 0)
+  }
+  if (run.mode === 'escort')
+    for (const key of ['fees', 'captured', 'rewards', 'spoils', 'lostGold']) {
+      run[key] = (run[key] ?? 0) + now[key] - (prev[key] ?? now[key])
+    }
   if (r?.tick === w.tick) {
     if (r.support) {
       run.joint = (run.joint ?? 0) + 1

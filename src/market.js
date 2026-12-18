@@ -1,6 +1,6 @@
 export const goods = { grain: '粮食', coal: '木炭', tools: '工具', herb: '草药' }
 
-const base = { grain: 9, coal: 10, tools: 16, herb: 12 }
+export const base = { grain: 9, coal: 10, tools: 16, herb: 12 }
 const types = Object.keys(goods)
 const lot = (grain = 0, coal = 0, tools = 0, herb = 0) => ({ grain, coal, tools, herb })
 

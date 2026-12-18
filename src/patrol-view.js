@@ -1,3 +1,4 @@
+import { convoyPanel, riskText } from './convoy-view.js'
 import { roadResults } from './defense.js'
 import { bountyPanel } from './bounty-view.js'
 import { rankBounties } from './quarry.js'
@@ -51,7 +52,7 @@ function roadDefense(w, pos) {
   return `<p>七日内商车失守 ${row.loss} 次，丢货 ${row.stolen} 件。本团护住 ${row.player} 次，巡卫护住 ${row.guard} 次。上述事件中有 ${row.cross} 次迎面对穿。</p>
  <p>${w.tick === last.tick ? '刚刚' : w.tick - last.tick + ' 刻前'} · ${label(w, last.merchant)}${detail}。</p>`
 }
-function incident(w, r, btn) {
+function incident(w, a, r, btn) {
   const m = w.actors.find((b) => b.id === r.merchant)
   const f = m.freight
   const area = points[r.pos].name
@@ -68,10 +69,10 @@ function incident(w, r, btn) {
   return `<div class="card">
 <div class="sub"><h2>${m.name} · ${r.eta} 刻后</h2>${btn('看路点', 'loc', r.pos)}</div>
 <p>${goods[f.good]} × ${m.cargo[f.good]} → ${towns[f.to].name} · 可能遇到${label(w, r.enemy)}</p>
-<h2>${area}</h2><p>${motion} · 本团${r.steps ? '距此 ' + r.steps + ' 步' : '已在此地'}<br><span class="${r.reason ? 'bad' : 'good'}">${r.reason || '预计能拦下'}</span></p>
+${riskText(w, a, r)}<h2>${area}</h2><p>${motion} · 本团${r.steps ? '距此 ' + r.steps + ' 步' : '已在此地'}<br><span class="${r.reason ? 'bad' : 'good'}">${r.reason || '预计能拦下'}</span></p>
 </div>`
 }
-function patrolPanel(w, a, btn, risks) {
+function patrolPanel(w, a, btn, risks, showPolicy = true) {
   const t = w.totals
   const normal = !a.bountyFirst && !a.reliefFirst
   const select = (label, key, active) => btn(label, key, '', active ? 'active' : '')
@@ -82,9 +83,10 @@ function patrolPanel(w, a, btn, risks) {
       : '先追携货匪队，再找近敌或可领赏的远敌。'
   const first = risks[0]
   const aid =
+    (showPolicy ? convoyPanel(a, btn) : '') +
     `<h3>商车预警 · 未来三刻</h3>` +
     (first
-      ? risks.map((r) => incident(w, r, btn)).join('') +
+      ? risks.map((r) => incident(w, a, r, btn)).join('') +
         `<p>青色菱形标出首个预警的拦截点。按运单和全队战力推测。改道、包抄分兵或本团休养都可能改变结果。</p>`
       : '<p>暂未发现可能落败的载货商车。新运单和改道会改变预警。</p>') +
     lastStop(w) +

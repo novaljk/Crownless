@@ -1,3 +1,5 @@
+import { convoyPlan } from './convoy.js'
+import { coverRisk } from './exposure.js'
 import { previewBattle, stats } from './company.js'
 import { points, route, towns } from './map.js'
 import { readyToReturn } from './muster.js'
@@ -35,10 +37,14 @@ function assess(w, a, m, b, from, to, eta, crossing) {
   else if (!stats(a).ready) reason = '本团无人可战'
   else if (a.recovering || a.errand || a.haul || a.pending || delay(a)) reason = '本团暂不能出发'
   else if (steps > eta || (!steps && a.pos !== pos)) reason = '赶不到拦截点'
-  else if (exit && (steps !== eta || (path.at(-2) ?? a.pos) !== from))
-    reason = '须与商车同步出镇'
+  else if (exit && (steps !== eta || (path.at(-2) ?? a.pos) !== from)) reason = '须与商车同步出镇'
   else if (a.cooldown > eta) reason = '接敌时仍在休战'
-  else if (previewBattle(a, b, a.stance, pos).outcome !== 'win') reason = '预计无法取胜'
+  else if (
+    previewBattle(a, b, a.stance, pos).outcome !== 'win' &&
+    ((!a.coverOnce && !['all', 'valuable'].includes(a.convoy)) ||
+      !convoyPlan(a, b, pos, coverRisk(w, a, m, b, w.tick + eta)).commit)
+  )
+    reason = '预计无法取胜'
   else if (!exit && covered(w, a, b, pos, eta)) reason = '已有守军可拦截'
   return { merchant: m.id, enemy: b.id, pos, from, to, eta, steps, crossing, reason }
 }

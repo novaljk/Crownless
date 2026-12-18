@@ -1,3 +1,4 @@
+import { convoyPanel, warningCover, saleWarning } from './convoy-view.js'
 import { reportAt } from './combat-log.js'
 import { formations } from './formations.js'
 import { terrainNames } from './terrain.js'
@@ -326,7 +327,7 @@ function activePlan(a) {
     <h2>${m.name} · 战力 ${stats(m).power}</h2>
     ${shipment(m) || '<p>空载寻货，暂不支付护卫费。</p>'}
     <p>累计拦下 ${w.totals.blocks ?? 0} 次袭击，已领 ${w.totals.fees ?? 0} G。</p>
-    ${btn('查看商队', 'entity', m.id, 'wide')}</div>`
+    ${btn('查看商队', 'entity', m.id, 'wide')}</div>${convoyPanel(a, btn, true)}`
   }
   return ''
 }
@@ -363,6 +364,7 @@ function plan(a, risks) {
     <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(m === 'rest' ? '停止并休整' : modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
     ${btn(modes.contract, 'mode', 'contract', a.mode === 'contract' ? 'wide active' : 'wide', a.mode === 'contract')}
     ${patrolBrief(w, a, btn, risks)}
+    ${['patrol', 'watch', 'contract'].includes(a.mode) ? convoyPanel(a, btn) : ''}
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
       .join('')}</div><p>${stance[a.stance]}</p>
@@ -541,9 +543,9 @@ function actors(a, risks) {
  <p>${forecast(a, b, b.pos)}</p><div class="muted">${pursuitWarning(a, b)}</div><p>${flankForecast(w, a, b)}</p>`
         : ''
     }
-    ${btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, b.kind === 'raider' ? 'wide gold' : 'gold')} ${b.kind === 'raider' ? skillPanel(a, btn) : ''} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
+    ${btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, b.kind === 'raider' ? 'wide gold' : 'gold')} ${b.kind === 'raider' ? skillPanel(a, btn) : ''} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id, 'wide gold') + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' + convoyPanel(a, btn, true) : ''}</div>`
       : '') +
-    patrolPanel(w, a, btn, risks) +
+    patrolPanel(w, a, btn, risks, b.kind !== 'merchant') +
     `<h1>路上的旗帜</h1><p>全境被劫 ${w.totals.stolen ?? 0} 件 · 夺回 ${w.totals.recovered ?? 0} · 销赃 ${w.totals.fenced ?? 0} · 在逃 ${w.actors.filter((o) => o.kind === 'raider').reduce((n, o) => n + load(o), 0)}</p>` +
     w.actors
       .map(
@@ -613,7 +615,10 @@ function draw() {
   const preview = dispatch ? (dispatch.from === a.pos ? dispatch.to : dispatch.from) : null
   const view = travelView(w, a, preview ?? (tab === 'market' || tab === 'warehouse' ? selected : null))
   if (dispatch) view.dispatch = dispatch
-  const risks = tab === 'actors' || tab === 'plan' ? rankRelief(w, a) : []
+  const risks =
+    tab === 'actors' || tab === 'plan' || ['patrol', 'watch', 'escort', 'contract'].includes(a.mode)
+      ? rankRelief(w, a)
+      : []
   if (tab === 'actors' || (a.mode === 'patrol' && a.reliefFirst)) view.intercept = risks[0]?.pos
   el('chart').innerHTML = render(w, selected, tab === 'actors' ? focus : 'us', view)
   const svg = el('chart').firstElementChild
@@ -655,6 +660,21 @@ function draw() {
     : '<strong>你是无冠战团的队长。</strong> 卫士和斥候与你一同驻扎在灰石城。点空地选目的地，或接一单生意。'
   if (!report && w.tick) el('report').textContent = '无冠战团 · ' + state(a) + ' · ' + landing(a)
 
+  const pendingSale = saleWarning(w, a, btn)
+  el('report').innerHTML += pendingSale + warningCover(w, a, risks, btn, !!pendingSale)
+  if (w.missedCover === w.tick)
+    el('report').innerHTML += '<div>未在指定交锋中改令，单次护货已到期。</div>'
+  if (w.lastRegroup?.tick === w.tick)
+    el('report').innerHTML += '<div class="good">' + w.lastRegroup.name + '在城门等候 · 本刻未领费</div>'
+  if (w.lastEscortLoss?.tick === w.tick)
+    el('report').innerHTML +=
+      '<div class="bad">' +
+      w.lastEscortLoss.name +
+      '失守 · ' +
+      w.lastEscortLoss.reason +
+      ' · 丢货 ' +
+      w.lastEscortLoss.stolen +
+      ' 件</div>'
   if (view.joint)
     el('report').innerHTML +=
       '<div class="sub"><strong class="bad">' +
@@ -1090,6 +1110,17 @@ function start() {
       case 'bountyFirst':
         command(w, { type: act, value: true })
         break
+      case 'coverOnce': {
+        const [cart, enemy, tick] = id.split(':')
+        command(w, { type: act, id: cart || null, enemy, tick: Number(tick) })
+        break
+      }
+      case 'stayLoaded':
+        command(w, { type: act, value: !p().stayLoaded })
+        break
+      case 'regroup':
+        command(w, { type: act, value: !p().regroup })
+        break
       case 'reserveDuty':
         command(w, { type: act, value: !p().reserveDuty })
         break
@@ -1116,6 +1147,7 @@ function start() {
       case 'skill':
       case 'care':
       case 'tactic':
+      case 'convoy':
       case 'response':
       case 'flank':
       case 'routing':

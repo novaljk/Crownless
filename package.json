@@ -16,6 +16,7 @@
     "pursuit": "node pursuit-study.js",
     "care": "node care-study.js",
     "bounty": "node bounty-study.js",
+    "convoys": "node convoy-study.js",
     "relief": "node relief-study.js",
     "rally": "node rally-study.js",
     "containment": "node containment-study.js",

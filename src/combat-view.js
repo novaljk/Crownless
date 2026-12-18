@@ -1,3 +1,4 @@
+import { convoyReview, wagon } from './convoy-view.js'
 import { reportAt } from './combat-log.js'
 import { roles } from './company.js'
 import { responses } from './joint.js'
@@ -147,7 +148,7 @@ function changes(r) {
   )
 }
 function banner(r, btn, animate) {
-  return `<div class="sub"><div>${head(r)}</div>${btn(animate ? '跳过' : '收起', 'hideFight')}</div>${animate ? scene(r, true) : openingLabel(r.opening)}<div>${changes(r)}</div><div class="sub">${btn('战后详情', 'detail', r.tick)}${btn('回放', 'replay', r.tick)}</div>`
+  return `<div class="sub"><div>${head(r)}</div>${btn(animate ? '跳过' : '收起', 'hideFight')}</div>${animate ? scene(r, true) : openingLabel(r.opening)}${wagon(r.convoy)}<div>${changes(r)}</div><div class="sub">${btn('战后详情', 'detail', r.tick)}${btn('回放', 'replay', r.tick)}</div>`
 }
 function listArmy(side, lead) {
   return side.ranks
@@ -226,6 +227,7 @@ function combatPanel(w, a, btn, chosen, reduce) {
  <div class="still">${scene(r)}</div>${openingDetail(r)}
  <p>${r.flank ? '一名卫士分兵封路。' : ''}${status}。${unused}</p>
  <p>${r.summary}${r.defense ?? ''}</p><strong>${changes(r)}</strong>
+ ${convoyReview(r.convoy)}
  ${supportReview(r)}
  ${joint ? '' : counter}
  ${regroup(w, a, r, btn)}
@@ -234,6 +236,7 @@ function combatPanel(w, a, btn, chosen, reduce) {
  <p>累计实战与操练达到 3、10、25 时各加 1 战力。战技只认实战次数。</p>
  ${skillPanel(a, btn)}
  ${extra.length ? '<h3>保留的合击</h3>' + extra.map((f) => btn('第 ' + f.tick + ' 刻　' + head(f), 'battle', f.tick, 'wide ' + (f === r ? 'active' : ''))).join('') : ''}
+ ${w.pastConvoy ? '<h3>上次护货改令</h3>' + btn('第 ' + w.pastConvoy.tick + ' 刻 · ' + w.pastConvoy.convoy.name, 'battle', w.pastConvoy.tick, 'wide ' + (r === w.pastConvoy ? 'active' : '')) : ''}
  <h3>最近交锋 · 最多保留 12 场</h3>${recent.map((f) => btn('第 ' + f.tick + ' 刻　' + head(f), 'battle', f.tick, 'wide ' + (f === r ? 'active' : ''))).join('')}`
 }
 export { banner, combatPanel, head, changes }
