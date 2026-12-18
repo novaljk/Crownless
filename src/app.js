@@ -9,6 +9,7 @@ import { fightingLine, stats, roles, maxUnits } from './company.js'
 import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
 import { forecast, travelView, roadPanel, stances } from './road-view.js'
+import { tacticPanel, ground } from './kit-view.js'
 import { supplyCheck } from './freight.js'
 import { depotPanel } from './depot-view.js'
 
@@ -204,8 +205,9 @@ function watchPanel(a, pos) {
    <div class="sub"><h3>${assigned ? points[pos].name : '近七日货流'}</h3><strong>${status}</strong></div>
    <h2>近七日 ${loads} 趟载货 · ${guarded} 趟有护卫</h2>
    ${w.tick - w.raids?.[pos]?.tick < 28 ? '<p class="bad">' + time(w.raids[pos].tick) + ' · ' + w.raids[pos].name + '载货途经此处战败。</p>' : ''}
+   <h3>${ground(a, pos)}</h3>
    <p>蓝绿点至少半数有护卫，橙点落单居多，容易引来埋伏。</p>
-   ${threats.map((b) => `<p>${b.name}距此一步内 · ${forecast(a, b)}</p>`).join('')}
+   ${threats.map((b) => `<p>${b.name}距此一步内 · ${forecast(a, b, pos)}</p>`).join('')}
    <p>优先接敌，每日薪饷 ${a.units.length} G。自由驻守只收战利品和悬赏。</p>
    ${shiftPanel(a, pos, assigned)}</div>`
 }
@@ -258,7 +260,7 @@ function activePlan(a) {
       a.mode === 'patrol'
         ? w.actors
             .filter((b) => b.kind === 'raider' && !b.recovering)
-            .map((b) => `<p>${b.name} · ${forecast(a, b)}</p>`)
+            .map((b) => `<p>${b.name} · ${forecast(a, b, b.pos)}</p>`)
             .join('')
         : ''
     }
@@ -303,6 +305,7 @@ function plan(a) {
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
       .join('')}</div><p>${stance[a.stance]}</p>
+    ${tacticPanel(w, a, btn)}
     ${
       activity ||
       `<div class="card"><h3>${load(a) ? '寻找买家' : '当前可做的生意'}</h3>
@@ -367,6 +370,7 @@ function team(a) {
   const full = a.units.length + reserves.length >= maxUnits
   return `<div class="sub"><h1>无冠战团</h1><strong>士气 ${s.morale} / 3</strong></div>
   <p>在册 ${s.wage} · 后备 ${reserves.length} · 余钱可付 ${Math.floor(a.cash / s.wage)} 日薪饷。${a.shortfall ? `昨夜少付 ${a.shortfall} G。` : ''}士气归零时，前三席之外欠薪者停战。</p>
+  ${tacticPanel(w, a, btn, true)}
   ${
     past
       ? `<div class="sub"><h3>近 ${past.days} 日收支</h3><strong class="${past.cash < 0 ? 'bad' : 'good'}">${past.cash > 0 ? '+' : ''}${past.cash} G</strong></div>
@@ -425,7 +429,7 @@ function actors(a) {
             .join('、')}。分货最后一刻可接战，城内安全。手动追缴的货物归本团。</p>`
         : ''
     }
-    ${b.kind === 'raider' ? `<p>若以当前状态接战 · ${forecast(a, b)}</p>` : ''}
+    ${b.kind === 'raider' ? `<p>若在敌队现址附近接战 · ${forecast(a, b, b.pos)}</p>` : ''}
     ${b.id === 'us' ? btn('指挥本团', 'tab', 'plan') : btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
   )
 }
@@ -703,6 +707,13 @@ function start() {
       case 'secure':
         command(w, { type: act, value: id === 'risk' ? 'risk' : id === 'always' })
         break
+      case 'kitMax':
+        command(w, { type: act, value: Number(id) })
+        break
+      case 'equip':
+        if (command(w, { type: act, to: id })) runTick()
+        break
+      case 'tactic':
       case 'routing':
       case 'stance':
         command(w, { type: act, value: id })

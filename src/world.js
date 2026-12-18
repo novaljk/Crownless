@@ -1,4 +1,6 @@
 import { raidTarget } from './raids.js'
+import { tactics, caps, kitQuote, prepareKit } from './kit.js'
+import { fieldPoint, terrainAt, terrainNames } from './terrain.js'
 import { depotIssue, executeDepot, settleDepots, validDelivery, acceptShipment } from './depot.js'
 import { invest, reviewRivals } from './invest.js'
 import { loaded, seize, reclaim, sellSpoils } from './spoils.js'
@@ -60,6 +62,11 @@ export function createWorld() {
     bounties: {},
     worked: {},
     totals: {
+      kits: 0,
+      kitSpent: 0,
+      lines: 0,
+      screens: 0,
+      playerRewards: 0,
       sold: 0,
       merchantSales: 0,
       stolen: 0,
@@ -104,6 +111,14 @@ export function command(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'tactic' && typeof cmd.value === 'string' && Object.hasOwn(tactics, cmd.value)) {
+    a.tactic = cmd.value
+    return true
+  }
+  if (type === 'kitMax' && caps.includes(cmd.value)) {
+    a.kitMax = cmd.value
+    return true
+  }
   if (type === 'secure' && (typeof cmd.value === 'boolean' || cmd.value === 'risk')) {
     a.secure = cmd.value
     return true
@@ -169,7 +184,12 @@ export function command(w, cmd) {
     return true
   }
   if (type === 'supply' && (!Object.hasOwn(towns, to) || !Object.hasOwn(goods, good))) return false
-  if (type === 'sellRival') {
+  if (type === 'equip') {
+    const { price, reason } = kitQuote(w, a)
+    if (reason || (to && to !== a.pos)) return false
+    a.pending = { type, price }
+    a.mode = 'rest'
+  } else if (type === 'sellRival') {
     if (!validDelivery(w, a, cmd)) return false
     a.pending = { ...cmd, count: Math.min(cmd.count, a.cargo[good]) }
     a.mode = 'rest'
@@ -283,6 +303,11 @@ function plan(w, a) {
   a.bid = null
   a.haul = null
   if (a.shift) return a.shift.pos
+  if (a.pending?.type === 'equip') {
+    prepareKit(w, a, note, false, a.pending.price)
+    delete a.pending
+    return null
+  }
   if (a.pending?.type === 'sellRival') {
     const order = a.pending
     let n = 0
@@ -359,6 +384,7 @@ function plan(w, a) {
     if (a.recovering) return work(w, a)
   }
   if (a.kind === 'merchant' && a.mode === 'trade' && invest(w, a, note)) return null
+  if (a.kitMax && !a.kit && prepareKit(w, a, note)) return null
   considerSupply(w, a, note)
   if (a.mode === 'trade' || a.mode === 'supply' || a.errand) return marketTurn(w, a, note, work)
   if (a.mode === 'watch') return a.job.to
@@ -426,8 +452,11 @@ function encounter(w, a, b) {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
   if (!stats(a).ready || !stats(b).ready) return
   const before = stats(a).wounded
-  const result = battle(a, b, a.stance)
-  const { winner, report } = result
+  const pos = fieldPoint(a.pos, b.pos)
+  const result = battle(a, b, a.stance, pos)
+  const { winner } = result
+  const report = (result.tactic ? terrainNames[terrainAt(pos)] + ' · ' : '') + result.report
+  if (result.tactic && a.id === 'us') w.totals[result.tactic === 'line' ? 'lines' : 'screens']++
   if (!winner) {
     a.cooldown = 2
     a.breakaway = 1
@@ -451,9 +480,10 @@ function encounter(w, a, b) {
       a.cash += amount
       delete w.bounties[b.id]
       w.totals.rewards += amount
+      if (a.id === 'us') w.totals.playerRewards += amount
       extra = ' 领赏 ' + amount + ' G。'
     }
-    extra += reclaim(w, a, b)
+    if (result.tactic !== 'line') extra += reclaim(w, a, b)
   } else {
     if (loaded(a)) {
       w.raids ??= {}
@@ -492,6 +522,11 @@ export function tick(w) {
   w.tick++
   // Keep old local saves usable as new counters are added.
   for (const key of [
+    'kits',
+    'kitSpent',
+    'lines',
+    'screens',
+    'playerRewards',
     'merchantSales',
     'stolen',
     'recovered',
@@ -606,6 +641,7 @@ export function tick(w) {
       a.haul ||
       a.unloadedAt === w.tick ||
       a.recalledAt === w.tick ||
+      a.equippedAt === w.tick ||
       onErrand.has(a.id) ||
       a.errand ||
       a.recovering ||

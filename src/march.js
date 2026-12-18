@@ -1,5 +1,5 @@
 import { towns, points } from './map.js'
-import { chooseRoute, hazardsFor, scoutsSee } from './routing.js'
+import { chooseRoute, contactPoints, scoutsSee } from './routing.js'
 import { previewBattle } from './company.js'
 const policies = { fast: '直行', detour: '绕路', cautious: '谨慎' }
 const waitLimit = 2
@@ -11,12 +11,26 @@ function lookout(w, a, project = true) {
   const world = { actors: w.actors.map(next) }
   const observer = next(a)
   const enemies = scoutsSee(world, observer)
-  const risks = enemies.filter((b) => {
-    if (!a.lossOnly || !a.routing || a.routing === 'fast') return true
-    const outcome = previewBattle(observer, b, a.stance)
-    return outcome.outcome === 'loss' || outcome.injury > 0
-  })
-  return { hazards: hazardsFor({ actors: risks }, observer), enemies, risks }
+  const onlyCostly = a.lossOnly && a.routing && a.routing !== 'fast'
+  const hazards = new Set()
+  const losses = new Set()
+  const risks = []
+  for (const b of enemies) {
+    // A banner observed in town can threaten several roads at once. Check
+    // each road separately; a safe interception on one cannot clear another.
+    const ordinary = a.kit > 0 ? null : previewBattle(observer, b, a.stance)
+    let risk = false
+    for (const pos of contactPoints(b)) {
+      const outcome = ordinary ?? previewBattle(observer, b, a.stance, pos)
+      if (outcome.outcome === 'loss') losses.add(pos)
+      if (!onlyCostly || outcome.outcome === 'loss' || outcome.injury > 0) {
+        hazards.add(pos)
+        risk = true
+      }
+    }
+    if (risk) risks.push(b)
+  }
+  return { hazards: [...hazards], lossHazards: [...losses], enemies, risks }
 }
 
 function planLeg(a, to, hazards, policy = a.routing ?? 'fast') {

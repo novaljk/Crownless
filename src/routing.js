@@ -1,5 +1,6 @@
 import { points, route, towns } from './map.js'
 import { stats } from './company.js'
+import { fieldPoint } from './terrain.js'
 
 // All possible road contacts in one step, including a stationary ambush.
 // Towns are safe destinations, but an enemy can leave one to intercept.
@@ -7,9 +8,22 @@ const field = Object.keys(points).filter((id) => !towns[id])
 const reach = new Map(
   Object.keys(points).map((pos) => [
     pos,
-    field.filter((id) => id === pos || route(pos, id).length === 1),
+    Object.freeze(field.filter((id) => id === pos || route(pos, id).length === 1)),
   ]),
 )
+
+export function contactPoints(enemy) {
+  return reach.get(enemy.pos) ?? []
+}
+
+// Pick the first plausible terrain along the displayed leg, not a prediction
+// of the enemy's next order. An incoming party can meet a departing one.
+export function forecastPoint(a, b, path = []) {
+  if (!path.length) return fieldPoint(a.pos, b.pos)
+  const possible = contactPoints(b)
+  if (towns[path[0]] && path[0] === b.pos && possible.includes(a.pos)) return a.pos
+  return path.find((id) => possible.includes(id)) ?? null
+}
 
 export function scoutsSee(w, actor) {
   const { scouts, ready } = stats(actor)
@@ -26,7 +40,7 @@ export function scoutsSee(w, actor) {
 export function hazardsFor(w, actor) {
   const danger = new Set()
   for (const enemy of scoutsSee(w, actor)) {
-    for (const id of reach.get(enemy.pos)) danger.add(id)
+    for (const id of contactPoints(enemy)) danger.add(id)
   }
   return [...danger]
 }

@@ -2,6 +2,8 @@ import { plunderPlan } from './plunder.js'
 import { cargoList } from './spoils.js'
 import { stats, previewBattle } from './company.js'
 import { points } from './map.js'
+import { forecastPoint } from './routing.js'
+import { terrainAt, terrainNames } from './terrain.js'
 import { policies, waitLimit, lookout, planLeg, hasRouteChoice } from './march.js'
 const stances = { guard: '防守', attack: '强攻', avoid: '避战', adaptive: '应变' }
 const advice = {
@@ -10,8 +12,15 @@ const advice = {
   cautious: '先试绕路。前两格有险时在镇内等，最多两刻，仍有险就直行。',
 }
 
-function forecast(a, b) {
-  const { outcome, strength, enemy, stance, injury, loot } = previewBattle(a, b, a.stance)
+function forecast(a, b, pos = null) {
+  const terrain = terrainAt(pos)
+  const prefix = terrain ? terrainNames[terrain] + ' · ' : a.kit ? '未定地形，按原姿态 · ' : ''
+  return prefix + prediction(a, b, pos)
+}
+function prediction(a, b, pos) {
+  const { outcome, strength, enemy, stance, injury, loot, tactic } = previewBattle(a, b, a.stance, pos)
+  if (tactic === 'screen') return '掩护撤离 · 用 1 次 · 多用一刻'
+  if (tactic === 'line') return `列阵 ${strength} 对 ${enemy} · 无伤胜 · 用 1 次 · 不追缴`
   if (outcome === 'unavailable') return '暂时无法迎战'
   if (outcome === 'escape') return '避战可脱离 · 多用一刻'
   const coin = loot ? ` · ${loot > 0 ? '+' : ''}${loot} G` : ''
@@ -53,13 +62,15 @@ function roadPanel(a, view, btn) {
     if (!active) action = '随目标行进'
     info = `${action} · ${leg.action === 'wait' ? '至少 ' : ''}${eta} 刻到达。${active ? advice[policy] : '护商、追踪和巡路不主动绕开目标。'}`
   }
+  const path = leg?.path.length ? leg.path : (leg?.direct ?? [])
+  const terrain = [...new Set(path.map(terrainAt).filter(Boolean))].map((k) => terrainNames[k])
   return `<div class="sub"><h2>${title}</h2><span class="muted">预警 ${range} 格</span></div>
       <div class="road-actions"><div class="chips">${Object.entries(policies)
         .map(([k, v]) => btn(v, 'routing', k, policy === k ? 'active' : ''))
         .join('')}</div>
       ${btn((a.lossOnly && policy !== 'fast' ? '☑' : '☐') + ' 只避受伤风险', 'lossOnly', '', a.lossOnly && policy !== 'fast' ? 'active' : '', policy === 'fast')}</div>
-      <p>${info}</p>
-      ${enemies.map((b) => `<div class="warning"><span>${b.name}若接战</span><span>${forecast(a, b)}</span></div>`).join('')}
+      <p>${terrain.length ? terrain.join('、') + ' · ' : ''}${info}</p>
+      ${enemies.map((b) => `<div class="warning"><span>${b.name}若接战</span><span>${forecast(a, b, forecastPoint(a, b, path))}</span></div>`).join('')}
       ${a.lossOnly && policy !== 'fast' ? '<p>预计能无伤取胜或成功避战的敌队不触发绕路和等待。</p>' : ''}`
 }
 export { forecast, travelView, roadPanel, stances }

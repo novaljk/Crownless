@@ -1,3 +1,5 @@
+import { terrainAt } from './terrain.js'
+
 // Personal gear travels with its owner. Porters add pack space that remains
 // available while they recover, so a wound never silently discards cargo.
 export const roles = {
@@ -101,11 +103,7 @@ function enemies(a, b) {
   return a.id !== b.id && a.kind !== b.kind && b.kind === 'raider'
 }
 
-// Resolve only a potential contact. The world owns movement, cooldowns and
-// any contract or bounty payments, none of which are included in loot.
-export function previewBattle(a, b, stance = 'guard') {
-  const left = stats(a)
-  const right = stats(b)
+function basicPlan(a, b, stance, left, right) {
   const enemy = right.power
   const strength = left.power
   if (!enemies(a, b) || !left.ready || !right.ready) {
@@ -139,10 +137,60 @@ export function previewBattle(a, b, stance = 'guard') {
   }
 }
 
-export function battle(a, b, stance = 'guard') {
-  const plan = previewBattle(a, b, stance)
+export const tacticRules = {
+  line: { role: 'guard', pass: 2, plain: 1, woods: 0 },
+  screen: { role: 'scout', pass: 0, plain: 2, woods: 4 },
+}
+
+export function tacticBonus(a, tactic, terrain) {
+  const rule = tacticRules[tactic]
+  const ready = fightingLine(a)
+  const specialists = ready.filter((u) => u.role === rule.role)
+  if (ready.length < 2 || !specialists.length) return null
+  return rule[terrain] + Number(specialists.some((u) => u.xp >= 10))
+}
+
+// Only spend a kit when it prevents an injury. An explicit attack takes
+// priority, but a risky attack chosen by adaptive orders can be replaced.
+export function previewBattle(a, b, stance = 'guard', pos = null) {
+  const left = stats(a)
+  const plan = basicPlan(a, b, stance, left, stats(b))
+  if (!plan.injury || stance === 'attack' || left.ready < 2 || !pos) return plan
+  const { tactic, kit } = a
+  if (!Number.isSafeInteger(kit) || kit <= 0 || !Object.hasOwn(tacticRules, tactic)) return plan
+  if (tactic === 'line' && stance !== 'guard' && stance !== 'adaptive') return plan
+  const terrain = terrainAt(pos)
+  if (!terrain) return plan
+  const bonus = tacticBonus(a, tactic, terrain)
+  if (bonus === null) return plan
+  const enemy = plan.enemy
+  if (enemy - left.power > bonus) return plan
+  const line = tactic === 'line'
+  return {
+    outcome: line ? 'win' : 'escape',
+    stance: line ? 'guard' : 'avoid',
+    strength: left.power + (line ? bonus : 0),
+    enemy,
+    injury: 0,
+    loot: 0,
+    tactic,
+    bonus,
+  }
+}
+
+// The world owns movement, cooldowns, reclaimed goods and bounties.
+export function battle(a, b, stance = 'guard', pos = null) {
+  const plan = previewBattle(a, b, stance, pos)
   if (plan.outcome === 'unavailable') {
     return { winner: null, report: enemies(a, b) ? '一方无人能战，未交锋。' : '没有可交战的敌队。' }
+  }
+  if (plan.tactic) a.kit--
+  if (plan.tactic === 'screen') {
+    return {
+      winner: null,
+      tactic: plan.tactic,
+      report: `${a.name}的斥候掩护撤离，避开${b.name}，器械余 ${a.kit} 次。`,
+    }
   }
   if (plan.outcome === 'escape') {
     return { winner: null, report: `${a.name}绕开了${b.name}，双方未交锋。` }
@@ -159,6 +207,13 @@ export function battle(a, b, stance = 'guard') {
     for (const u of fightingLine(side)) u.xp++
   }
   const hurt = woundFront(loser, won ? 2 : plan.injury)
+  if (plan.tactic === 'line') {
+    return {
+      winner: winner.id,
+      tactic: plan.tactic,
+      report: `${a.name}列阵（${plan.strength} 对 ${plan.enemy}），击退${b.name}，敌方${hurt}负伤。未追缴，器械余 ${a.kit} 次。`,
+    }
+  }
   const attackerHurt = won && plan.injury ? woundFront(a, plan.injury) : null
   const extra = attackerHurt ? `，强攻方${attackerHurt}也负伤` : ''
   const action = plan.stance === 'attack' ? '强攻' : plan.stance === 'avoid' ? '绕行被截' : '防守'

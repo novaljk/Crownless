@@ -1,8 +1,6 @@
 import { towns, points, route } from './map.js'
 import { goods, quote, trade } from './market.js'
 import { delayEstimate, lookout } from './march.js'
-import { previewBattle } from './company.js'
-import { hazardsFor } from './routing.js'
 import { acceptShipment, available, ownerId } from './depot.js'
 
 const locations = Object.keys(towns)
@@ -96,11 +94,7 @@ function offer(w, a, job, project = true) {
   const loaded = sum(a.cargo) > 0
   const books = depotBids(w, a, job, loaded)
   // Estimate only what can be seen at the loading town. Recheck upon arrival.
-  const threats =
-    !loaded && a.secure === 'risk'
-      ? lookout(w, a, project).enemies.filter((b) => previewBattle(a, b, a.stance).outcome === 'loss')
-      : []
-  const danger = threats.length ? hazardsFor({ actors: threats }, { ...a, cooldown: 0 }) : []
+  const danger = !loaded && a.secure === 'risk' ? lookout(w, a, project).lossHazards : []
   let best = null
   for (const good of job?.good ? [job.good] : kinds) {
     if (loaded && !a.cargo[good]) continue
