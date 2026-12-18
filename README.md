@@ -1,9 +1,9 @@
-# Crownless
+# Crownless · 灰石边境
 
-帝国历 247 年，灰石边境。你从南门的一班岗开始，最后一次考验是离开自己的战团整整七天。
+一款面向开源浏览器的单人佣兵沙盒增量游戏。带三个人和一头骡子出城，找生意、追逃兵、收战利品。也可以从独行开始，先去白狼的队伍里挣一把剑。
 
-**[打开佣兵模拟器首版设计总目录](design/first-demo/README.md)**　·　[直接试跑断桥与冬哨](design/first-demo/17-playtest.md)　·　[查看数值推演](design/first-demo/16-review.md)
+**[阅读设计总目录](design/first-demo/README.md)**　·　[第一周怎么玩](design/first-demo/02-loop.md)　·　[四车战役](design/first-demo/23-campaign.md)　·　[让队伍自己跑一夜](design/first-demo/19-expeditions.md)
 
-![断桥现场](design/first-demo/bridge.png)
+![地图首页设计稿](design/first-demo/desk.png)
 
-当前交付为网页增量 RPG 的分章策划书、视觉参考和纸面试玩。完整的[原始讨论记录](ChatGPT-介绍Evolve游戏-20261215-2127.md)保留在仓库根目录。
+仓库当前提供策划、视觉样稿和可复算的纸面演练。浏览器运行、存档恢复与真实玩家体验尚待原型验证。[原始讨论](ChatGPT-介绍Evolve游戏-20261215-2127.md)保留供查阅。
