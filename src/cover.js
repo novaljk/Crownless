@@ -32,6 +32,7 @@ function lostContact(p, cart, target, starts, escorts, f, tick) {
   if (f?.enemy === target.enemy && f.plan.outcome === 'escape') return '本团脱离'
   if (p.haul || p.unloadedAt === tick) return '本团离队变卖缴获'
   if (p.errand) return '本团执行保供'
+  if (p.rebuild) return '本团回镇补员'
   if (p.recovering) return '本团筹饷'
   if (p.tending) return '本团养伤'
   if (starts.get(cart.id) !== starts.get(p.id)) return '开刻未会合'

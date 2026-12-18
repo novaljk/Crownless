@@ -1,3 +1,5 @@
+import { orderRebuild, cancelRebuild, rebuildTurn, afterLoss } from './rebuild.js'
+import { rematch, decisiveHire } from './rematch.js'
 import { holdDeparture, convoyOrders, decideCover, resolveCover } from './cover.js'
 import { responses, settleJoint, jointPlan, meetingPlan, contactAlly } from './joint.js'
 import { orderFormation, creditTerrain } from './formations.js'
@@ -168,6 +170,7 @@ function applyCommand(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'rebuild') return orderRebuild(w, a, cmd, note)
   if (type === 'coverOnce') {
     if (id === null) {
       delete a.coverOnce
@@ -262,6 +265,7 @@ function applyCommand(w, cmd) {
     if (!towns[a.pos] || !Number.isInteger(id)) return false
     const unit = (type === 'standDown' ? standDown : recall)(a, { manual: true, index: id })
     if (!unit) return false
+    cancelRebuild(a)
     note(w, unit.name + (type === 'standDown' ? '转入后备。' : '归队，花费 6 G。'), a)
     return true
   }
@@ -299,6 +303,7 @@ function applyCommand(w, cmd) {
       sum(a.cargo) > a.capacity - roles[u.role].capacity
     )
       return false
+    cancelRebuild(a)
     a.capacity -= roles[u.role].capacity
     a.units.splice(id, 1)
     note(w, '在' + towns[a.pos].name + '遣散一名' + u.name + '。', a)
@@ -343,6 +348,8 @@ function applyCommand(w, cmd) {
   )
     cancelShift(w, a, note)
   a.bid = null
+  if (a.rebuild || a.afterLoss) note(w, '改派撤销补员，未扣招募费。', a)
+  cancelRebuild(a)
   a.haul = a.salvage = null
   delete a.quarry
   delete a.relief
@@ -473,6 +480,7 @@ function plan(w, a, relief) {
     const { type, good, role } = a.pending
     const before = a.cash
     const ok = type === 'recruit' ? recruit(a, role) : trade(w.markets[a.pos], a, good, type)
+    if (ok && type === 'recruit') a.units.at(-1).enlistedAt = w.tick
     if (ok && type === 'sell') {
       w.totals.sold++
       w.totals.playerSales++
@@ -489,6 +497,7 @@ function plan(w, a, relief) {
     delete a.pending
     return null
   }
+  if (a.rebuild) return rebuildTurn(w, a, work, note)
   if (a.errand) return marketTurn(w, a, note, work)
   const sale = sellSpoils(w, a, note)
   if (sale) return sale.goal
@@ -614,6 +623,9 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, es
   const trace =
     a.id === 'us' ? beginFight(w, orders, enemy, pos, flank, contact, front === a ? null : front) : null
   if (cover) trace.record.convoy = cover
+  const decisive =
+    trace?.record.plan.outcome === 'win' && !flank && decisiveHire(orders, b, pos, ally, w.counter)
+  const opponents = trace?.record.plan.outcome === 'loss' && !flank ? structuredClone([b, ally]) : null
   const interception = flank && flankBattle(a, b, orders.stance, pos, day)
   const result = interception || battle(front, enemy, orders.stance, pos, day)
   const { winner } = result
@@ -661,6 +673,13 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, es
   let extra = ''
   if (winner === a.id) {
     if (a.id === 'us') {
+      if (decisive) {
+        const u = a.units[decisive.index]
+        u.decisiveAt = w.tick
+        trace.record.decisive = decisive
+        trace.record.us.ranks[decisive.index].decisive = true
+        w.totals.decisiveHires = (w.totals.decisiveHires ?? 0) + 1
+      }
       w.totals.playerWins++
       const terrain = creditTerrain(a, pos)
       if (terrain) {
@@ -685,6 +704,7 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, es
       recordRoadOutcome(w, pos, a, b, 'loss', w.totals.merchantStolen - beforeTheft)
     }
   }
+  if (opponents) trace.record.rematch = rematch(a, opponents[0], pos, opponents[1], w.counter)
   endFight(w, trace, a, enemy, report + extra)
   note(w, report + extra, a)
   return result
@@ -713,6 +733,9 @@ export function tick(w) {
   w.tick++
   // Keep old local saves usable as new counters are added.
   for (const key of [
+    'rebuildHires',
+    'rebuildSpent',
+    'rebuildTicks',
     'bountyReturned',
     'bountyExpired',
     'bountyShared',
@@ -776,6 +799,7 @@ export function tick(w) {
     w.totals.rewards +
     w.totals.bountyReturned +
     Object.values(w.bounties).reduce((n, b) => n + b.amount, 0)
+  if (player?.rebuild) w.totals.rebuildTicks++
   advanceBounties(w, note)
   const goals = {}
   const n = w.orderSize
@@ -863,6 +887,7 @@ export function tick(w) {
     if (!a) continue
     goals[a.id] = waiting.has(a.id) ? null : (plan(w, a, relief) ?? null)
     if (!waiting.has(a.id)) a.goal = goals[a.id]
+    if (a === player && w.lastRebuild?.tick === w.tick) waiting.add(a.id)
   }
   if (onErrand.has('us') || player?.errand) w.totals.supplyTicks++
   if (!onErrand.has('us')) holdDeparture(w, player, goals, waiting, note)
@@ -1045,6 +1070,7 @@ export function tick(w) {
   }
   if (player?.quarry && w.bounties[player.quarry.id]?.issuedAt !== player.quarry.issuedAt)
     delete player.quarry
+  afterLoss(w, player, note)
   finishAutomation(w, player)
   return w
 }

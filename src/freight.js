@@ -42,6 +42,7 @@ export function supplyBlock(w, a, at = w.tick + 1, manual = false) {
   if (a.shift) return '先履行守路委托'
   if (a.pending) return '先执行本次指令'
   if (a.breakaway) return '先脱离追兵'
+  if (a.rebuild) return '先完成补员'
   if (a.tending) return '先完成休养'
   if (
     !(manual && a.mode === 'rest') &&

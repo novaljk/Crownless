@@ -22,6 +22,7 @@ function fighter(u, wounded) {
   return `<g class="vg-unit" ${u.support ? 'color="#ce7828"' : ''} stroke="${ink}" stroke-linejoin="round" stroke-width="1.4">
   <title>${escape(u.name)}${wounded ? '伤休' + wounded + '日' : ''}</title>
   <ellipse cy="1" rx="13" ry="2.5" fill="#372f23" opacity=".32" stroke="none"/>
+  ${u.decisive ? '<ellipse rx="16" ry="4" fill="#ffc559" stroke="#6a4e23"/>' : ''}
   <g class="${wounded ? 'vg-hurt' : ''}">
   <path d="M-7 0L-2-14L5-10L9 0" fill="none" stroke-width="6"/>
   <path fill="currentColor" d="M-9-9L-6-26H6L9-9Z"/>

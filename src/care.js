@@ -73,16 +73,8 @@ export function treat(w, a, note, auto = false, limit = Infinity) {
   return true
 }
 
-export function carePlan(w, a, note) {
-  if (automaticIssue(a) || !patient(a) || unavailable(a)) return null
-  a.tending = true
-  w.totals.careTicks++
-  if (towns[a.pos]) {
-    if (a.careMax) treat(w, a, note, true)
-    return { goal: null }
-  }
-  if (a.care === 'camp') return { goal: null }
-
+function destination(a) {
+  if (towns[a.pos] || a.care === 'camp') return null
   let goal = null
   let steps = Infinity
   for (const id of Object.keys(towns)) {
@@ -92,5 +84,37 @@ export function carePlan(w, a, note) {
       steps = length
     }
   }
-  return { goal }
+  return goal
+}
+// Show the route as soon as the player changes orders. Do not promise
+// departure before higher priority recovery or paid duty has finished.
+export function careOutlook(w, a) {
+  if (automaticIssue(a) || !patient(a) || unavailable(a) || a.rebuild || a.packing) return null
+  const n = a.units.length
+  if ((n < 5 && a.cash < 4 * n) || (a.reserveDuty && (a.reserves?.length || (n >= 5 && a.cash < 3 * n))))
+    return null
+  const goal = destination(a)
+  const steps = goal ? route(a.pos, goal).length : 0
+  const firstNight = Math.floor(w.tick / 4) + 1
+  let night = firstNight
+  for (const u of a.units) {
+    let wounded = u.wounded
+    for (let d = firstNight; wounded > 0; d++) {
+      const resting = d === firstNight ? !a.busy && !steps : d * 4 - 3 > w.tick + steps
+      wounded = afterNight({ ...u, wounded }, resting, d)
+      night = Math.max(night, d)
+    }
+  }
+  return { goal, steps, night }
+}
+
+export function carePlan(w, a, note) {
+  if (automaticIssue(a) || !patient(a) || unavailable(a)) return null
+  a.tending = true
+  w.totals.careTicks++
+  if (towns[a.pos]) {
+    if (a.careMax) treat(w, a, note, true)
+    return { goal: null }
+  }
+  return { goal: destination(a) }
 }

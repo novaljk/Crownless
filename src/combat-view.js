@@ -1,3 +1,4 @@
+import { rematchView, distinctive } from './rebuild-view.js'
 import { convoyReview, wagon } from './convoy-view.js'
 import { reportAt } from './combat-log.js'
 import { roles } from './company.js'
@@ -50,7 +51,7 @@ function line(side, red, retreat) {
   return `<g transform="translate(${red ? 347 : 13} 0) scale(${red ? -1 : 1} 1)" color="${red ? '#ad4631' : '#347571'}"><g class="charge ${red ? 'right' : 'left'} ${retreat ? 'fall' : ''}">${units
     .map(
       (u, i) =>
-        `<g ${u.support ? 'color="#ce7828"' : ''} transform="translate(${145 - i * step} ${73 + (i % 2) * 6}) scale(${units.length > 5 ? 0.69 : 0.9})">${figure(u)}${injuryLabel(u, red)}</g>`,
+        `<g ${u.support ? 'color="#ce7828"' : ''} transform="translate(${145 - i * step} ${73 + (i % 2) * 6}) scale(${units.length > 5 ? 0.69 : 0.9})">${u.decisive ? '<ellipse rx="18" ry="5" fill="#ffc559" stroke="#6a4e23"/>' : ''}${figure(u)}${injuryLabel(u, red)}</g>`,
     )
     .reverse()
     .join('')}</g></g>`
@@ -148,13 +149,13 @@ function changes(r) {
   )
 }
 function banner(r, btn, animate) {
-  return `<div class="sub"><div>${head(r)}</div>${btn(animate ? '跳过' : '收起', 'hideFight')}</div>${animate ? scene(r, true) : openingLabel(r.opening)}${wagon(r.convoy)}<div>${changes(r)}</div><div class="sub">${btn('战后详情', 'detail', r.tick)}${btn('回放', 'replay', r.tick)}</div>`
+  return `<div class="sub"><div>${head(r)}</div>${btn(animate ? '跳过' : '收起', 'hideFight')}</div>${animate ? scene(r, true) : openingLabel(r.opening)}${wagon(r.convoy)}${distinctive(r)}<div>${changes(r)}</div><div class="sub">${btn('战后详情', 'detail', r.tick)}${btn('回放', 'replay', r.tick)}</div>`
 }
 function listArmy(side, lead) {
   return side.ranks
     .map(
       (u, i) =>
-        `<div class="row"><span>${u.support ? u.support + '援兵 · ' : ''}${u.name}${i === lead ? (u.main ? ' · 先锋兼主阵' : ' · 先锋') : ''}${u.field ? '' : u.cut ? ' · 截援，未进主阵' : u.wound ? ' · 伤休中' : ' · 未参战'}${u.hurt ? '<b class="bad"> · 伤休 ' + u.hurt + ' 日</b>' : ''}</span>${u.gain ? `实战 ${u.xp} → ${u.xp + u.gain}${u.promoted ? '<strong>战力 +' + u.promoted + '</strong>' : ''}` : '—'}</div>`,
+        `<div class="row"><span>${u.support ? u.support + '援兵 · ' : ''}${u.name}${u.decisive ? ' · 首次扭转战局' : ''}${i === lead ? (u.main ? ' · 先锋兼主阵' : ' · 先锋') : ''}${u.field ? '' : u.cut ? ' · 截援，未进主阵' : u.wound ? ' · 伤休中' : ' · 未参战'}${u.hurt ? '<b class="bad"> · 伤休 ' + u.hurt + ' 日</b>' : ''}</span>${u.gain ? `实战 ${u.xp} → ${u.xp + u.gain}${u.promoted ? '<strong>战力 +' + u.promoted + '</strong>' : ''}` : '—'}</div>`,
     )
     .join('')
 }
@@ -227,6 +228,7 @@ function combatPanel(w, a, btn, chosen, reduce) {
  <div class="still">${scene(r)}</div>${openingDetail(r)}
  <p>${r.flank ? '一名卫士分兵封路。' : ''}${status}。${unused}</p>
  <p>${r.summary}${r.defense ?? ''}</p><strong>${changes(r)}</strong>
+ ${distinctive(r)}${rematchView(w, a, r, btn)}
  ${convoyReview(r.convoy)}
  ${supportReview(r)}
  ${joint ? '' : counter}
@@ -237,6 +239,7 @@ function combatPanel(w, a, btn, chosen, reduce) {
  ${skillPanel(a, btn)}
  ${extra.length ? '<h3>保留的合击</h3>' + extra.map((f) => btn('第 ' + f.tick + ' 刻　' + head(f), 'battle', f.tick, 'wide ' + (f === r ? 'active' : ''))).join('') : ''}
  ${w.pastConvoy ? '<h3>上次护货改令</h3>' + btn('第 ' + w.pastConvoy.tick + ' 刻 · ' + w.pastConvoy.convoy.name, 'battle', w.pastConvoy.tick, 'wide ' + (r === w.pastConvoy ? 'active' : '')) : ''}
+ ${w.pastDecisive ? '<h3>新成员的关键一战</h3>' + btn('第 ' + w.pastDecisive.tick + ' 刻 · ' + head(w.pastDecisive), 'battle', w.pastDecisive.tick, 'wide') : ''}
  <h3>最近交锋 · 最多保留 12 场</h3>${recent.map((f) => btn('第 ' + f.tick + ' 刻　' + head(f), 'battle', f.tick, 'wide ' + (f === r ? 'active' : ''))).join('')}`
 }
 export { banner, combatPanel, head, changes }

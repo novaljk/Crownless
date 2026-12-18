@@ -1,3 +1,5 @@
+import { careOutlook } from './care.js'
+import { rebuildPanel, lossBrief } from './rebuild-view.js'
 import { convoyPanel, warningCover, saleWarning } from './convoy-view.js'
 import { reportAt } from './combat-log.js'
 import { formations } from './formations.js'
@@ -94,6 +96,7 @@ function state(a) {
       a.errand.phase
     ]
   if (a.pending) return a.pending.type === 'treat' ? '等候治疗' : '准备交易或招募'
+  if (a.rebuild) return '返镇补' + roles[a.rebuild.role].name
   if (a.recovering) return '补充军饷'
   if (a.mode === 'watch') return '驻守路点'
   if (a.kind === 'guard' && a.shift) return '履行守路委托'
@@ -285,7 +288,8 @@ function packingPanel(a) {
   <p>本团已用 ${w.totals.packed ?? 0} 刻加固 · 被劫 ${w.totals.playerStolen ?? 0} 件 · 夺回 ${w.totals.playerRecovered ?? 0} 件</p>`
 }
 function activePlan(a) {
-  if (a.tending)
+  if (a.rebuild) return '<div class="card">原令 · ' + modes[a.mode] + '。补员完成后自动继续。</div>'
+  if (careOutlook(w, a) || a.tending)
     return `<div class="card"><h3>痊愈后继续${modes[a.mode]}</h3><p>本刻未出勤，仍需照常发薪。选择「照常行动」可提前结束休养。</p></div>`
   if (a.haul)
     return `<div class="card"><h3>缴获的${goods[a.haul.good]} × ${a.haul.count}</h3><p>前往${towns[a.haul.to].name}出售，清货后恢复${modes[a.mode]}。改派可自行留货。</p></div>`
@@ -363,6 +367,7 @@ function plan(a, risks) {
     <h3>持续命令 · 点选后立即执行</h3>
     <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(m === 'rest' ? '停止并休整' : modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
     ${btn(modes.contract, 'mode', 'contract', a.mode === 'contract' ? 'wide active' : 'wide', a.mode === 'contract')}
+    ${rebuildPanel(w, a, btn)}
     ${patrolBrief(w, a, btn, risks)}
     ${['patrol', 'watch', 'contract'].includes(a.mode) ? convoyPanel(a, btn) : ''}
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
@@ -376,7 +381,7 @@ function plan(a, risks) {
     ${a.mode === 'patrol' || a.mode === 'hunt' ? flankPanel(w, a, btn) : ''}
     ${packingPanel(a)}
     ${offersPanel(a)}
-    <p>${a.units.length >= 5 ? (a.reserveDuty ? '自动调动开启，空载且军饷不足三日时回城减员。' : '理货每天最多 5 G。可在队伍页开启自动调动后备。') : a.recovering ? '钱够六天薪饷后恢复原命令。' : '暂停会保留命令，休整会停止任务。小队不足四日薪饷时可回城理货。'}</p>`
+    <p>${a.units.length >= 5 ? (a.reserveDuty ? '自动调动开启，空载且军饷不足三日时回城减员。' : '理货每天最多 5 G。可在队伍页开启自动调动后备。') : a.rebuild ? '取消补员可提前恢复原令。' : a.recovering ? '钱够六天薪饷后恢复原命令。' : '暂停会保留命令，休整会停止任务。小队不足四日薪饷时可回城理货。'}</p>`
 }
 function market(a) {
   const m = w.markets[selected],
@@ -462,7 +467,7 @@ function team(a) {
       const disabled =
         !at || !!u.wounded || u.role === 'leader' || load(a) > a.capacity - roles[u.role].capacity
       const condition = u.wounded ? '伤休 ' + u.wounded + ' 日' : line.includes(u) ? '就绪' : '停战'
-      return `<tr><td>${u.name}${u.blocked ? '<br><small>拦下 ' + u.blocked + ' 人</small>' : ''}</td><td>${u.xp}${u.training ? ' · 操练+' + u.training : ''}</td><td class="${line.includes(u) ? 'good' : 'bad'}">${condition}</td><td>${i ? btn('休役', 'standDown', i, '', disabled || s.wage <= 3 || s.wounded >= s.wage - 1) + ' ' + btn('遣散', 'dismiss', i, '', disabled) : ''}</td></tr>`
+      return `<tr><td>${u.name}${u.decisiveAt ? '<br>' + btn('首功 ' + u.decisiveAt + ' 刻', 'detail', u.decisiveAt, '', !reportAt(w, u.decisiveAt)) : ''}${u.blocked ? '<br><small>拦下 ' + u.blocked + ' 人</small>' : ''}</td><td>${u.xp}${u.training ? ' · 操练+' + u.training : ''}</td><td class="${line.includes(u) ? 'good' : 'bad'}">${condition}</td><td>${i ? btn('休役', 'standDown', i, '', disabled || s.wage <= 3 || s.wounded >= s.wage - 1) + ' ' + btn('遣散', 'dismiss', i, '', disabled) : ''}</td></tr>`
     })
     .join('')}</table>
   <p>城内可休役，至少保留三人。参战 3、10、25 次各加 1 战力，整日休整可多恢复一天伤势。</p>
@@ -660,6 +665,7 @@ function draw() {
     : '<strong>你是无冠战团的队长。</strong> 卫士和斥候与你一同驻扎在灰石城。点空地选目的地，或接一单生意。'
   if (!report && w.tick) el('report').textContent = '无冠战团 · ' + state(a) + ' · ' + landing(a)
 
+  el('report').innerHTML += lossBrief(w, a, btn)
   const pendingSale = saleWarning(w, a, btn)
   el('report').innerHTML += pendingSale + warningCover(w, a, risks, btn, !!pendingSale)
   if (w.missedCover === w.tick)
@@ -774,6 +780,7 @@ function autoTick() {
   if (clock.running) runTick()
 }
 function issue(cmd) {
+  const wasRebuilding = p().rebuild || p().afterLoss
   if (!command(w, cmd)) return
   showBattle(null)
   tab = 'plan'
@@ -791,6 +798,7 @@ function issue(cmd) {
         ' 件。' +
         (towns[p().pos] ? '' : '野外仍有遇袭风险。'),
     }
+  if (wasRebuilding && !p().rebuild && !p().afterLoss) report.summary += ' 已撤销补员，未扣招募费。'
 }
 function locate(id) {
   const chart = el('chart'),
@@ -973,10 +981,28 @@ function start() {
         configure(clock, Date.now(), autoTick, { running: !clock.running })
         break
       case 'day':
-      case 'step':
+      case 'step': {
         configure(clock, Date.now(), autoTick, { running: false })
-        for (let n = 0; n < (act === 'day' ? 4 : 1); n++) runTick()
+        const balance = act === 'day' && (p().rebuild || p().afterLoss) ? openAbsence(w) : null
+        for (let n = 0; n < (act === 'day' ? 4 : 1); n++) {
+          runTick()
+          if (balance) recordAbsence(balance, w)
+        }
+        if (balance && balance.end.totals.rebuildTicks > (balance.start.totals.rebuildTicks ?? 0)) {
+          const items = Object.entries(balance.flows)
+            .filter(([, x]) => x)
+            .map(([key, x]) => key + ' ' + (x > 0 ? '+' : '') + x)
+          report.summary +=
+            ' 本次四刻 ' +
+            balance.start.cash +
+            ' → ' +
+            balance.end.cash +
+            ' G' +
+            (items.length ? '（' + items.join('、') + '）' : '') +
+            '。'
+        }
         break
+      }
       case 'reset':
         if (confirm('重开会覆盖这份本机存档。确认重新开始？')) {
           w = createWorld()
@@ -1109,6 +1135,17 @@ function start() {
       case 'reliefFirst':
       case 'bountyFirst':
         command(w, { type: act, value: true })
+        break
+      case 'recoverOrders':
+        if (p().afterLoss) command(w, { type: 'rebuild', role: null })
+        command(w, { type: 'stance', value: 'adaptive' })
+        command(w, { type: 'care', value: 'town' })
+        command(w, { type: 'careMax', value: 0 })
+        break
+      case 'rebuildLater':
+      case 'rebuild':
+        if (command(w, { type: 'rebuild', role: id || null, afterLoss: act === 'rebuildLater' }))
+          showBattle(null)
         break
       case 'coverOnce': {
         const [cart, enemy, tick] = id.split(':')

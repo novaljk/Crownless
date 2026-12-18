@@ -25,6 +25,7 @@ function snapshot(w, a) {
     lostGold: t.lostGold ?? 0,
     pay: t.contractPay ?? 0,
     worked: a.lastShift ?? 0,
+    rebuildTicks: t.rebuildTicks ?? 0,
     stolen: t.playerStolen ?? 0,
     errand: !!a.errand,
   }
@@ -135,6 +136,16 @@ export function finishAutomation(w, a) {
     cycles,
     now.supplied - prev.supplied,
   )
+  if (now.rebuildTicks > (prev.rebuildTicks ?? 0)) {
+    run.rebuildTicks = (run.rebuildTicks ?? 0) + 1
+    if (now.worked !== prev.worked) run.rebuildPay = (run.rebuildPay ?? 0) + Math.max(0, action)
+  } else if (now.worked !== prev.worked) run.workPay = (run.workPay ?? 0) + Math.max(0, action)
+  if (w.lastRebuild?.tick === w.tick) {
+    run.lastRebuild = w.lastRebuild
+    run.rebuildSpent = (run.rebuildSpent ?? 0) + w.lastRebuild.price
+    run.rebuildHires = (run.rebuildHires ?? 0) + 1
+  }
+  if (w.rebuildStopped?.tick === w.tick) run.rebuildStopped = w.rebuildStopped
   if (w.lastRegroup?.tick === w.tick) run.regroupTicks = (run.regroupTicks ?? 0) + 1
   if (w.lastEscortLoss?.tick === w.tick) {
     run.lastLoss = w.lastEscortLoss
@@ -153,6 +164,10 @@ export function finishAutomation(w, a) {
       run[key] = (run[key] ?? 0) + now[key] - (prev[key] ?? now[key])
     }
   if (r?.tick === w.tick) {
+    if (r.plan.outcome === 'loss') {
+      run.defeats = (run.defeats ?? 0) + 1
+      run.maxDefeats = Math.max(run.maxDefeats ?? 0, run.defeats)
+    } else if (r.plan.outcome === 'win') delete run.defeats
     if (r.support) {
       run.joint = (run.joint ?? 0) + 1
       run.cuts = (run.cuts ?? 0) + Number(r.support.cut)

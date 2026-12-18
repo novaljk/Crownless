@@ -63,6 +63,7 @@ export function recordAbsence(data, w) {
     add('军饷', -(a.lastPaid ?? 0))
     data.unpaid += a.shortfall ?? 0
   }
+  add('补员招募', -delta('rebuildSpent'))
   add('护卫费', delta('fees'))
   add('守路费', delta('contractPay'))
   add('悬赏', delta('playerRewards'))
@@ -133,6 +134,9 @@ export function absenceView(data, w) {
     .map((k) => terrainNames[k])
   if (unlocks.length) lines.push('<strong>' + unlocks.join('、') + '首胜 · 可设置按地形布阵</strong>')
   if (delta('escapes')) result.push('脱离 ' + delta('escapes') + ' 次')
+  if (delta('decisiveHires')) result.push('新成员首次助胜 ' + delta('decisiveHires') + ' 人次')
+  if (delta('rebuildTicks'))
+    result.push('补员 ' + delta('rebuildTicks') + ' 刻，入队 ' + delta('rebuildHires') + ' 人')
   if (delta('regroupTicks')) result.push('商车等候 ' + delta('regroupTicks') + ' 刻')
   if (delta('convoyCommits'))
     result.push(

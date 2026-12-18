@@ -284,6 +284,77 @@
   max-height: 100%;
   overflow: auto;
 }
+.loss-brief,
+.rebuild-info {
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: #183234;
+  border-left: 3px solid var(--gold);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.actual-order {
+  margin-top: 6px;
+  border-top: 1px solid #476657;
+  padding: 5px 0;
+  color: #9fdfd0;
+}
+#fight:has(.rebuild-info) {
+  max-height: 100%;
+  overflow: auto;
+}
+.match-bar {
+  height: 6px;
+  position: relative;
+  background: #3d4844;
+  margin: 5px 0;
+}
+.match-bar i {
+  display: block;
+  height: 100%;
+  background: #66bda8;
+}
+.match-bar em {
+  position: absolute;
+  top: -3px;
+  height: 12px;
+  width: 2px;
+  background: var(--gold);
+}
+.rematch .compare-row,
+.hire-row {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 8px;
+  align-items: center;
+  border-bottom: 1px solid #43514d;
+  padding: 6px 0;
+  font-size: 14px;
+}
+.compare-row small,
+.hire-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.hire-row {
+  grid-template-columns: 76px 1fr 1fr;
+}
+.hire-row button,
+.rematch .chips button {
+  padding: 7px 4px;
+  font-size: 14px;
+}
+.rematch .card {
+  border: 0;
+  padding: 0;
+  margin: 8px 0;
+}
+.rebuild-info .meter {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+}
 .drill-offer {
   background: #223d39 !important;
 }

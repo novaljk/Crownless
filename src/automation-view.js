@@ -1,5 +1,9 @@
+import { careOutlook } from './care.js'
+import { rebuildStatus } from './rebuild-view.js'
+import { roles } from './company.js'
+import { priceFor } from './rebuild.js'
 import { regroupAtGate } from './cover.js'
-import { jointReports, lastConvoy } from './combat-log.js'
+import { jointReports, lastConvoy, lastDecisive } from './combat-log.js'
 import { terrainAt, terrainNames } from './terrain.js'
 import { points, towns } from './map.js'
 import { goods } from './market.js'
@@ -26,7 +30,14 @@ function status(w, a) {
   if (a.stall) return ['战后整货，余 ' + a.stall + ' 刻', '清点余货并重新选路']
   if (!a.units.some((u) => !u.wounded)) return ['全员负伤', '夜结检查是否有人能出勤']
   if (a.packing) return [here + ' · 等待加固', '加固 ' + a.packing + ' 件后出发']
-  if (a.tending) return [road + ' · 养伤', '痊愈后恢复原令']
+  const care = careOutlook(w, a)
+  if (care) {
+    const dest = care.goal ? here + ' → ' + place(care.goal) : here
+    return [
+      dest + ' · ' + (care.steps ? '返镇休养' : '就地养伤'),
+      '预计第 ' + care.night + ' 日夜末全员归队，随后复命（未计新伤和治疗）',
+    ]
+  }
   if (a.shift) return [here + ' · 值守 ' + a.shift.served + '/4 刻', '守满结算，失守扣押金']
   if (a.errand) {
     const e = a.errand
@@ -36,6 +47,18 @@ function status(w, a) {
       : ['保供 · 去' + place(e.from) + '取' + goods[e.good], '采购前复核' + place(e.to) + '需求']
   }
   if (a.haul) return [road + ' · 处理缴获', '到站复核出价']
+  if (a.rebuild) {
+    const role = a.rebuild.role,
+      { goal, price } = priceFor(a, role)
+    return [
+      road + ' · 补' + roles[role].name + ' ' + a.cash + '/' + goal + ' G',
+      !towns[a.pos]
+        ? '返镇，途中仍可能遇袭'
+        : a.cash < goal
+          ? '理货攒钱，每日一班 5 G，照付军饷'
+          : '招一人用一刻，支付 ' + price + ' G 后恢复原令',
+    ]
+  }
   if (a.recovering) return [road + ' · 筹饷', '资金充足后恢复原令']
   if (a.mode === 'work') {
     if (!towns[a.pos]) return [road, '到镇找理货活']
@@ -73,6 +96,25 @@ function status(w, a) {
 
 function result(r) {
   const parts = [labels[r.mode][1] + ' ' + r.cycles]
+  if (r.rebuildTicks)
+    parts.push('补员 ' + r.rebuildTicks + ' 刻' + (r.rebuildPay ? '，理货 +' + r.rebuildPay + ' G' : ''))
+  if (r.lastRebuild)
+    parts.push(
+      '招募 ' +
+        r.rebuildHires +
+        ' 人 −' +
+        r.rebuildSpent +
+        ' G，最近第 ' +
+        r.lastRebuild.tick +
+        ' 刻增' +
+        roles[r.lastRebuild.role].name +
+        '，当时战力 ' +
+        r.lastRebuild.before +
+        ' → ' +
+        r.lastRebuild.power,
+    )
+  if (r.rebuildStopped && r.rebuildStopped.tick > (r.lastRebuild?.tick ?? 0))
+    parts.push('补员已取消 · ' + r.rebuildStopped.reason)
   if (r.fees) parts.push('随车费 +' + r.fees + ' G')
   if (r.regroupTicks) parts.push('商车等候 ' + r.regroupTicks + ' 刻')
   if (r.convoyCommits)
@@ -135,11 +177,11 @@ function summary(r) {
 function escortHistory(r) {
   if (r.mode !== 'escort') return ''
   const { fees = 0, captured = 0, rewards = 0, spoils = 0, lostGold = 0 } = r
-  const income = r.income - fees - captured - rewards - spoils
-  const expense = r.expense - r.wages - lostGold
+  const income = r.income - fees - captured - rewards - spoils - (r.rebuildPay ?? 0) - (r.workPay ?? 0)
+  const expense = r.expense - r.wages - lostGold - (r.rebuildSpent ?? 0)
   return (
-    `<div>本轮收入 · 随车费 ${fees} · 夺金 ${captured} · 赏金 ${rewards} · 卖缴获 ${spoils} · 其他 ${income} G<br>
- 本轮支出 · 军饷 ${r.wages} · 战败失金 ${lostGold} · 其他 ${expense} G</div>` +
+    `<div>本轮收入 · 随车费 ${fees} · 夺金 ${captured} · 赏金 ${rewards} · 卖缴获 ${spoils}${r.rebuildPay ? ' · 补员理货 ' + r.rebuildPay : ''}${r.workPay ? ' · 常规理货 ' + r.workPay : ''} · 其他 ${income} G<br>
+ 本轮支出 · 军饷 ${r.wages} · 战败失金 ${lostGold}${r.rebuildSpent ? ' · 补员 ' + r.rebuildSpent : ''} · 其他 ${expense} G</div>` +
     (r.lossesOnRoad ?? [])
       .map(
         (e) =>
@@ -157,6 +199,7 @@ function history(r) {
         `<tr><td>${d.day}</td><td>${d.cycles}</td><td>${d.supplied}</td><td>${d.income}</td><td>${d.expense}</td><td>${net(d)}</td></tr>`,
     )
   return `<div class="muted">第 ${Math.floor(r.start / 4) + 1} 日起 · ${r.end - r.start} 刻 · 已付薪 ${r.wages} G${r.collected ? ' · 仓款转入 ' + r.collected + ' G' : ''}</div>
+    ${r.maxDefeats >= 2 ? '<div>本轮最多连续失利 ' + r.maxDefeats + ' 败（脱离不重置）。</div>' : ''}
     ${escortHistory(r)}
     ${
       rows.length
@@ -200,6 +243,7 @@ export function automationView(w, btn) {
   const a = actor(w, 'us')
   if (!a) return ''
   const { current, previous } = w.automation ?? {}
+  const decisive = lastDecisive(w)
   const cover = current?.convoyCommits && lastConvoy(w)
   const active = current ?? (Object.hasOwn(labels, a.mode) ? { mode: a.mode } : null)
   const [now, next] = active ? status(w, a) : []
@@ -211,6 +255,20 @@ export function automationView(w, btn) {
   if (!current && !previous) return head
   return (
     head +
+    (btn && current && decisive?.tick > current.start
+      ? btn(
+          '第 ' + decisive.tick + ' 刻 · ' + roles[decisive.decisive.role].name + '首次扭转战局 ›',
+          'detail',
+          decisive.tick,
+          'wide decisive-history',
+        )
+      : '') +
+    (btn ? rebuildStatus(w, a, btn) : '') +
+    (current?.defeats >= 2 && !a.rebuild
+      ? '<div class="bad">自上次获胜或开工以来已败 ' +
+        current.defeats +
+        ' 场。可在指挥里调整休养或补员。</div>'
+      : '') +
     (btn && cover && cover.tick > current.start
       ? btn(
           '第 ' +

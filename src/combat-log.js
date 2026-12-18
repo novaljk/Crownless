@@ -111,6 +111,7 @@ function endFight(w, event, a, b, summary) {
   w.battles ??= []
   w.battles.unshift(r)
   const cover = lastConvoy(w)
+  const decisive = lastDecisive(w)
   if (w.battles.length > 12) {
     const past = w.battles.pop()
     if (past.support) w.pastJoint = [past, ...(w.pastJoint ?? [])].slice(0, 2)
@@ -120,6 +121,22 @@ function endFight(w, event, a, b, summary) {
   if (w.pastJoint?.length) w.pastJoint = jointReports(w).filter((f) => !w.battles.includes(f))
   if (cover && !w.battles.includes(cover) && !w.pastJoint?.includes(cover)) w.pastConvoy = cover
   else delete w.pastConvoy
+  if (
+    decisive &&
+    !w.battles.includes(decisive) &&
+    !w.pastJoint?.includes(decisive) &&
+    w.pastConvoy !== decisive
+  )
+    w.pastDecisive = decisive
+  else delete w.pastDecisive
+}
+export function lastDecisive(w) {
+  return (
+    w.battles?.find((f) => f.decisive) ??
+    [...(w.pastJoint ?? []), w.pastConvoy, w.pastDecisive]
+      .filter((f) => f?.decisive)
+      .sort((a, b) => b.tick - a.tick)[0]
+  )
 }
 export function lastConvoy(w) {
   return (
@@ -132,6 +149,7 @@ export function jointReports(w) {
   return [...(w.battles ?? []).filter((r) => r.support), ...(w.pastJoint ?? [])].slice(0, 2)
 }
 export function reportAt(w, tick) {
+  if (w.pastDecisive && w.pastDecisive.tick === tick) return w.pastDecisive
   if (w.pastConvoy && w.pastConvoy.tick === tick) return w.pastConvoy
   return w.battles?.find((r) => r.tick === tick) ?? w.pastJoint?.find((r) => r.tick === tick)
 }
