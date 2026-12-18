@@ -7,7 +7,7 @@ function flankPlan(a, b) {
   const force = flankForce(a)
   if (!force) return null
   const plan = previewBattle(force, b, a.stance, b.pos)
-  const safe = plan.outcome === 'win' && plan.injury === 0
+  const safe = plan.outcome === 'win' && plan.injury === 0 && !plan.opening?.injury
   return { force, plan, commit: a.flank === 'always' || (a.flank === 'safe' && safe) }
 }
 

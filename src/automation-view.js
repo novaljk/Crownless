@@ -64,6 +64,16 @@ function result(r) {
   if (r.sold) parts.push('卖出 ' + r.sold + ' 件')
   if (r.supplied) parts.push('保供交付 ' + r.supplied + ' 件')
   if (r.wins || r.losses) parts.push(r.wins + ' 胜 ' + r.losses + ' 负')
+  if (r.duels)
+    parts.push(
+      '前哨 ' +
+        r.duels +
+        ' 场，抢先 ' +
+        r.vanguardWins +
+        '，伤退 ' +
+        r.vanguardWounds +
+        (r.autoLeads ? ' · 按地形派出 ' + r.autoLeads + ' 次' : ''),
+    )
   return parts.join(' · ')
 }
 

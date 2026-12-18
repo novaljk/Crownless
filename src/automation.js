@@ -131,6 +131,13 @@ export function finishAutomation(w, a) {
     cycles,
     now.supplied - prev.supplied,
   )
+  const r = w.battles?.[0]
+  if (r?.tick === w.tick && r.opening?.result) {
+    run.duels = (run.duels ?? 0) + 1
+    run.vanguardWins = (run.vanguardWins ?? 0) + Number(r.opening.result === 'win')
+    run.vanguardWounds = (run.vanguardWounds ?? 0) + Number(r.opening.injury > 0)
+    run.autoLeads = (run.autoLeads ?? 0) + Number(!!r.automatic)
+  }
   run.collected += transfer
   run.wins += now.wins - prev.wins
   run.losses += now.losses - prev.losses

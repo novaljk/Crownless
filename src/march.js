@@ -18,12 +18,13 @@ function lookout(w, a, project = true) {
   for (const b of enemies) {
     // A banner observed in town can threaten several roads at once. Check
     // each road separately; a safe interception on one cannot clear another.
-    const ordinary = a.kit > 0 ? null : previewBattle(observer, b, a.stance)
+    const ordinary =
+      a.kit > 0 || (a.formation && a.formation !== 'line') ? null : previewBattle(observer, b, a.stance)
     let risk = false
     for (const pos of contactPoints(b)) {
       const outcome = ordinary ?? previewBattle(observer, b, a.stance, pos)
       if (outcome.outcome === 'loss') losses.add(pos)
-      if (!onlyCostly || outcome.outcome === 'loss' || outcome.injury > 0) {
+      if (!onlyCostly || outcome.outcome === 'loss' || outcome.injury > 0 || outcome.opening?.injury) {
         hazards.add(pos)
         risk = true
       }

@@ -1,3 +1,4 @@
+import { openingLabel, formationPanel } from './formation-view.js'
 import { plunderPlan } from './plunder.js'
 import { cargoList } from './spoils.js'
 import { stats, previewBattle } from './company.js'
@@ -20,22 +21,34 @@ function forecast(a, b, pos = null) {
   return prefix + prediction(a, b, pos)
 }
 function prediction(a, b, pos) {
-  const { outcome, strength, enemy, stance, injury, loot, tactic, skill } = previewBattle(
+  const { outcome, strength, enemy, stance, injury, loot, tactic, skill, opening } = previewBattle(
     a,
     b,
     a.stance,
     pos,
   )
-  if (tactic === 'screen') return '掩护撤离 · 用 1 次 · 多用一刻'
-  if (tactic === 'line') return `列阵 ${strength} 对 ${enemy} · 无伤胜 · 用 1 次 · 不追缴`
+  const intro = openingLabel(opening)
+  if (tactic === 'screen') return intro + '掩护撤离 · 用 1 次 · 多用一刻'
+  if (tactic === 'line')
+    return (
+      intro +
+      `列阵 ${strength} 对 ${enemy} · ${opening?.injury ? '主阵守胜' : '无伤胜'} · 用 1 次 · 不追缴`
+    )
   if (outcome === 'unavailable') return '暂时无法迎战'
-  if (outcome === 'escape') return '避战可脱离 · 多用一刻'
+  if (outcome === 'escape') return intro + '避战可脱离 · 多用一刻'
   const coin = loot ? ` · ${loot > 0 ? '+' : ''}${loot} G` : ''
-  const hurt = injury ? ` · 一人伤休 ${injury} 日` : ' · 无伤'
+  const hurt = injury
+    ? ` · ${opening?.injury ? '另有' : ''}一人伤休 ${injury} 日`
+    : opening?.injury
+      ? ' · 主阵无伤'
+      : ' · 无伤'
   const win = outcome === 'win'
   const items = win ? plunderPlan(b, a, a.capacity) : plunderPlan(a, b)
   const haul = items.length ? (win ? ' · 可夺回' : ' · 被劫') + cargoList(items) : ''
-  return `${skill ? combatSkills[skill] : stances[stance]} ${strength} 对 ${enemy} · ${outcome === 'win' ? '胜' : '败'}${hurt}${coin}${haul}`
+  return (
+    intro +
+    `${skill ? combatSkills[skill] : stances[stance]} ${strength} 对 ${enemy} · ${outcome === 'win' ? '胜' : '败'}${hurt}${coin}${haul}`
+  )
 }
 
 function travelView(w, a, preview) {
@@ -49,7 +62,7 @@ function travelView(w, a, preview) {
 }
 
 // Only project a visible pursuer, using our previous position at each step.
-function warning(a, b, path) {
+function warning(a, b, path, btn, manual) {
   const offroad = isWild(a.pos) || isWild(b.pos) || path.some(isWild)
   let pos = forecastPoint(a, b, path),
     step = path.indexOf(pos) + 1
@@ -69,7 +82,7 @@ function warning(a, b, path) {
     }
   }
   if (path.length && !pos) return ''
-  return `<div class="warning"><span>${path.length ? (offroad ? '若被追击 · ' : '沿线 · ') + '第 ' + Math.max(1, step) + ' 步可能遇敌' : '附近敌情'} · ${b.name}</span><span>接战预估 · ${forecast(a, b, pos)}</span></div>`
+  return `<div class="warning"><span>${path.length ? (offroad ? '若被追击 · ' : '沿线 · ') + '第 ' + Math.max(1, step) + ' 步可能遇敌' : '附近敌情'} · ${b.name}</span>${btn('查看敌旗','entity',b.id)}<span>接战预估 · ${forecast(a, b, pos)}</span></div>${manual && pos ? formationPanel(a, btn, b, pos) : ''}`
 }
 function roadPanel(a, view, btn) {
   const { to, leg, enemies, active, manual } = view
@@ -102,7 +115,7 @@ function roadPanel(a, view, btn) {
         .join('')}</div>
       ${btn((a.lossOnly && policy !== 'fast' ? '☑' : '☐') + ' 只避受伤风险', 'lossOnly', '', a.lossOnly && policy !== 'fast' ? 'active' : '', policy === 'fast')}</div>
       <p>${terrain.length ? terrain.join('、') + ' · ' : ''}${info}</p>
-      ${enemies.map((b) => warning(a, b, path)).join('')}
+      ${enemies.map((b) => warning(a, b, path, btn, manual)).join('')}
       ${a.lossOnly && policy !== 'fast' ? '<p>预计能无伤取胜或成功避战的敌队不触发绕路和等待。</p>' : ''}`
 }
 export { forecast, travelView, roadPanel, stances }

@@ -1,0 +1,126 @@
+.vg-scene {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  margin: 8px 0;
+  font-family: system-ui, sans-serif;
+}
+.vg-scene .vg-push {
+  --vg-end: 27px;
+}
+.vg-scene .vg-even {
+  --vg-end: -9px;
+}
+.vg-scene .vg-yield {
+  --vg-end: -65px;
+}
+.vg-scene .vg-wounded {
+  --vg-end: -104px;
+}
+.vg-scene .vg-press {
+  --vg-end: 12px;
+}
+.vg-scene .vg-back {
+  --vg-end: -36px;
+}
+.vg-scene .vg-first {
+  --vg-start: -108px;
+  --vg-duration: 1.7s;
+  --vg-delay: 0s;
+}
+.vg-scene .vg-main {
+  --vg-start: -39px;
+  --vg-duration: 1.9s;
+  --vg-delay: 1.7s;
+}
+.vg-scene .vg-lead,
+.vg-scene .vg-rank {
+  transform: translateX(var(--vg-end));
+}
+.vg-scene .vg-impact {
+  opacity: 0;
+}
+.vg-scene .vg-hurt {
+  transform: scaleY(0.68);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .vg-play .vg-lead,
+  .vg-play .vg-rank,
+  .vg-play .vg-mark,
+  .vg-play .vg-hurt,
+  .vg-play .vg-impact {
+    animation: vg-advance var(--vg-duration) var(--vg-delay) ease-in-out both;
+  }
+  .vg-play .vg-hurt {
+    animation-name: vg-kneel;
+  }
+  .vg-play .vg-mark {
+    animation-name: vg-aid;
+  }
+  .vg-play .vg-impact {
+    animation-name: vg-clash;
+  }
+  .vg-play .vg-retreat {
+    animation: vg-retreat 1.2s 1.7s ease-out both;
+  }
+}
+@keyframes vg-retreat {
+  from {
+    transform: translateX(40px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+@keyframes vg-advance {
+  0%,
+  9% {
+    transform: translate(var(--vg-start), 0);
+  }
+  30% {
+    transform: translate(calc(var(--vg-start) * 0.55), -3px);
+  }
+  50%,
+  58% {
+    transform: translate(var(--vg-meet, 0px), 0);
+  }
+  92%,
+  100% {
+    transform: translate(var(--vg-end), 0);
+  }
+}
+@keyframes vg-kneel {
+  0%,
+  57% {
+    transform: scaleY(1);
+  }
+  76%,
+  100% {
+    transform: scaleY(0.68);
+  }
+}
+@keyframes vg-aid {
+  0%,
+  62% {
+    opacity: 0;
+  }
+  77%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes vg-clash {
+  0%,
+  47%,
+  67%,
+  100% {
+    opacity: 0;
+  }
+  51%,
+  57% {
+    opacity: 1;
+  }
+}

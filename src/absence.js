@@ -1,3 +1,4 @@
+import { terrainNames } from './terrain.js'
 import { mastery } from './mastery.js'
 import { goods } from './market.js'
 import { bond } from './contracts.js'
@@ -20,6 +21,7 @@ function snapshot(w, a) {
     collected += d.collected ?? 0
   }
   return {
+    fieldWins: { ...a.fieldWins },
     tick: w.tick,
     cash: a.cash,
     cargo: { ...a.cargo },
@@ -124,6 +126,22 @@ export function absenceView(data, w) {
     .filter(([g]) => end.cargo[g])
     .map(([g, name]) => name + ' × ' + end.cargo[g])
   const result = [`交货 ${delta('playerSales')} 件`, `${delta('playerWins')} 胜 ${delta('losses')} 负`]
+  const unlocks = Object.keys(end.fieldWins ?? {})
+    .filter((k) => !start.fieldWins?.[k] && end.fieldWins[k])
+    .map((k) => terrainNames[k])
+  if (unlocks.length) lines.push('<strong>' + unlocks.join('、') + '首胜 · 可设置按地形布阵</strong>')
+  if (delta('duels'))
+    lines.push(
+      '前哨 ' +
+        delta('duels') +
+        ' 场 · 抢先 ' +
+        delta('duelWins') +
+        ' 场 · 先锋伤退 ' +
+        delta('leadWounds') +
+        ' 次 · 按地形派出 ' +
+        delta('autoLeads') +
+        ' 次',
+    )
   if (delta('playerRecovered')) result.push('夺回战利品 ' + delta('playerRecovered') + ' 件')
   if (delta('forfeits')) result.push('押金没收 ' + delta('forfeits') + ' G（已预扣）')
   if (level > data.level) result.push(`战团 ${data.level} → ${level} 级`)

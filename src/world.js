@@ -1,3 +1,4 @@
+import { orderFormation, creditTerrain } from './formations.js'
 import { setSkill } from './combat-skill.js'
 import { beginFight, endFight } from './combat-log.js'
 import { syncAutomation, finishAutomation } from './automation.js'
@@ -155,6 +156,7 @@ function applyCommand(w, cmd) {
   const a = byId(w, 'us')
   if (!a) return false
   const { type, to, good, role, id } = cmd
+  if (type === 'formation') return orderFormation(a, cmd)
   if (type === 'skill') return setSkill(a, cmd.value)
   if (type === 'mastery') return upgradeMastery(w, a, id, note)
   if ((type === 'bountyFirst' || type === 'reliefFirst') && typeof cmd.value === 'boolean') {
@@ -575,7 +577,10 @@ function encounter(w, a, b, flank = false, contact = '遭遇') {
   if (!winner) {
     a.cooldown = 2
     a.breakaway = 1
-    if (a.id === 'us') w.totals.escapes++
+    if (a.id === 'us') {
+      w.totals.escapes++
+      w.totals.injuries += stats(a).wounded - before
+    }
     endFight(w, trace, a, b, report + ' 下刻用于脱离追兵。')
     note(w, report + ' 下刻用于脱离追兵。', a)
     return
@@ -600,7 +605,14 @@ function encounter(w, a, b, flank = false, contact = '遭遇') {
   b.cooldown = winner === a.id ? 8 : 3
   let extra = ''
   if (winner === a.id) {
-    if (a.id === 'us') w.totals.playerWins++
+    if (a.id === 'us') {
+      w.totals.playerWins++
+      const terrain = creditTerrain(a, pos)
+      if (terrain) {
+        trace.record.unlocked = terrain
+        note(w, terrainNames[terrain] + '首胜，已解锁该地形的自动布阵。', a)
+      }
+    }
     extra = settleBounty(w, a, b)
     if (result.tactic !== 'line') extra += reclaim(w, a, b)
   } else {

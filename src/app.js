@@ -1,3 +1,6 @@
+import { formations } from './formations.js'
+import { terrainNames } from './terrain.js'
+import { formationPanel } from './formation-view.js'
 import { contactPoints } from './routing.js'
 import { openAbsence, recordAbsence, absenceView } from './absence.js'
 import { combatPanel, banner, head } from './combat-view.js'
@@ -354,6 +357,7 @@ function plan(a, risks) {
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
       .join('')}</div><p>${stance[a.stance]}</p>
+    ${formationPanel(a, btn)}
     ${skillPanel(a, btn)}
     ${carePanel(w, a, btn)}
     ${tacticPanel(w, a, btn)}
@@ -486,7 +490,20 @@ function pursuitWarning(a, b) {
     time +
     '。' +
     (others.length
-      ? others.map((e) => e.name).join('、') + '也在沿线，可能先来拦截。'
+      ? others
+          .map((e) => {
+            const pos = path.find((id) => contactPoints(e).includes(id))
+            return (
+              '<h3 class="bad">' +
+              e.name +
+              '也在沿线，可能先来拦截</h3>' +
+              formationPanel(a, btn, e, pos) +
+              '<span>' +
+              forecast(a, e, pos) +
+              '</span>'
+            )
+          })
+          .join('')
       : '其他敌队也可能拦截。')
   )
 }
@@ -510,11 +527,11 @@ function actors(a, risks) {
  <div class="chips">${Object.entries(stances)
    .map(([k, v]) => btn(v, 'stance', k, a.stance === k ? 'active' : ''))
    .join('')}</div>
- <p>${pursuitWarning(a, b)}<br>${forecast(a, b, b.pos)}</p><p>${flankForecast(w, a, b)}</p>`
+ ${formationPanel(a, btn, b)}
+ <p>${forecast(a, b, b.pos)}</p><div class="muted">${pursuitWarning(a, b)}</div><p>${flankForecast(w, a, b)}</p>`
         : ''
     }
-    ${b.kind === 'raider' ? skillPanel(a, btn) : ''}
-    ${btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
+    ${btn(b.kind === 'raider' && load(b) ? '截回货物' : '追至接触', 'hunt', b.id, b.kind === 'raider' ? 'wide gold' : 'gold')} ${b.kind === 'raider' ? skillPanel(a, btn) : ''} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
       : '') +
     patrolPanel(w, a, btn, risks) +
     `<h1>路上的旗帜</h1><p>全境被劫 ${w.totals.stolen ?? 0} 件 · 夺回 ${w.totals.recovered ?? 0} · 销赃 ${w.totals.fenced ?? 0} · 在逃 ${w.actors.filter((o) => o.kind === 'raider').reduce((n, o) => n + load(o), 0)}</p>` +
@@ -543,7 +560,7 @@ function showBattle(r, replay = false) {
   box.hidden = false
   box.innerHTML = banner(r, btn, !reduced)
   if (replay) box.scrollIntoView({ block: 'center' })
-  hideTimer = setTimeout(() => showBattle(null), replay ? 8000 : 3900)
+  hideTimer = setTimeout(() => showBattle(null), replay ? 8000 : r.opening?.result ? 5500 : 3900)
 }
 function lastBattle() {
   const r = w.battles?.[0]
@@ -623,6 +640,18 @@ function draw() {
   if (!report && w.tick) el('report').textContent = '无冠战团 · ' + state(a) + ' · ' + landing(a)
 
   lastBattle()
+  const recent = w.battles?.[0]
+  if (recent?.unlocked && w.tick - recent.tick <= 3)
+    el('report').innerHTML +=
+      '<div class="sub win-order"><span>' +
+      terrainNames[recent.unlocked] +
+      '首胜 · 现用' +
+      (a.formation === 'orders' ? '按地形自动布阵' : formations[a.formation ?? 'line']) +
+      '</span>' +
+      (a.formation === 'orders'
+        ? btn('调整预案', 'tab', 'combat')
+        : btn('启用按地形', 'formation', 'orders')) +
+      '</div>'
   el('tabs').innerHTML = Object.entries(names)
     .map(([k, v]) => btn(v, 'tab', k, k === tab ? 'on' : ''))
     .join('')
@@ -1041,6 +1070,12 @@ function start() {
       case 'equip':
         if (command(w, { type: act, to: id })) runTick()
         break
+      case 'setGround': {
+        const [terrain, value] = id.split(':')
+        command(w, { type: 'formation', terrain, value })
+        break
+      }
+      case 'formation':
       case 'skill':
       case 'care':
       case 'tactic':

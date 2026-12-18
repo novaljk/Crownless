@@ -1,3 +1,4 @@
+import { terrainNames } from './terrain.js'
 import { stats } from './company.js'
 import { mastery, trainingCredit } from './mastery.js'
 
@@ -59,6 +60,14 @@ export function masteryPanel(w, a, btn) {
     <p class="good">${next ? `再得 ${next - xp} 熟练升 1 级，获得 1 点。可${target(a, state)}。` : '已达最高等级。'}</p>
     <p>升级立即生效，保留原命令。花费后须留四日薪饷 ${reserve} G。挂机只攒点，不自动花钱。</p>
     ${cards.join('')}
+    <div class="card"><h3>地形首胜 · 解锁自动布阵</h3><div class="sub">${Object.entries(terrainNames)
+      .map(
+        ([k, label]) =>
+          `<span class="${a.fieldWins?.[k] ? 'good' : 'muted'}">${label} ${a.fieldWins?.[k] ? a.fieldWins[k] + ' 胜' : '未胜'}</span>`,
+      )
+      .join(
+        '',
+      )}</div><p>各地形首次取胜后，可按预设自动派先锋。齐进取胜也计入。</p>${btn('去战阵设置', 'tab', 'combat', 'wide')}</div>
     <h3>熟练从哪里来</h3>
     <div class="row">交货每份 +2<strong>${sources.trade}</strong></div>
     <div class="row">胜一场 +4，败一场 +1<strong>${sources.battle}</strong></div>

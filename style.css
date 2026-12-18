@@ -199,6 +199,71 @@
     transform: none;
   }
 }
+.formation .chips button {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.formation .sub {
+  margin-top: 12px;
+  margin-bottom: 7px;
+}
+.formation h3 {
+  margin: 0;
+}
+.formation small,
+.formation b {
+  display: block;
+  font: inherit;
+  letter-spacing: normal;
+}
+.formation small {
+  font-size: 12px;
+  color: var(--dim);
+}
+.formation b {
+  font-size: 14px;
+  font-weight: bold;
+}
+.formation button.active {
+  box-shadow: inset 0 -3px var(--green);
+}
+.formation .ground-order {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-top: 1px solid var(--line);
+  padding: 6px 0;
+}
+.formation .ground-order > span {
+  width: 64px;
+  flex-shrink: 0;
+}
+.ground-order .chips {
+  flex: 1;
+}
+.formation .ground-order button {
+  font-size: 13px;
+  padding: 5px 1px;
+}
+#fight:has(.vg-scene) {
+  max-height: 100%;
+  overflow-y: auto;
+}
+@media (max-width: 480px) {
+  #fight .vg-scene {
+    max-height: 138px;
+    margin: 4px auto;
+  }
+  .formation .chips {
+    gap: 3px;
+  }
+  .formation .chips button {
+    font-size: 13px;
+  }
+  .formation .ground-order button {
+    font-size: 12px;
+  }
+}
 :root {
   color-scheme: dark;
   --bg: #101b1c;

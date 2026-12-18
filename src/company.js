@@ -1,3 +1,4 @@
+import { vanguard } from './vanguard.js'
 import { terrainAt } from './terrain.js'
 import { trainingCredit } from './mastery.js'
 
@@ -233,8 +234,7 @@ export function skillStatus(a, skill) {
   return { reason, skillUser: a.units.indexOf(user) }
 }
 
-export function previewBattle(a, b, stance = 'guard', pos = null) {
-  const left = stats(a)
+function mainPlan(a, b, stance, pos, left) {
   const basic = basicPlan(a, b, stance, left, stats(b))
   const plan = applyKit(a, stance, pos, left, basic)
   const skill = a.skill
@@ -259,8 +259,45 @@ export function previewBattle(a, b, stance = 'guard', pos = null) {
 }
 
 // The world owns movement, cooldowns, reclaimed goods and bounties.
-export function battle(a, b, stance = 'guard', pos = null, day) {
+function mainBody(a, opening) {
+  if (!opening?.injury) return a
+  // Keep the same roster positions, even when unpaid reserves cannot fight.
+  const units = a.units.slice()
+  units[opening.lead] = { ...units[opening.lead], wounded: opening.injury }
+  return { ...a, units }
+}
+function previewBattle(a, b, stance = 'guard', pos = null) {
+  const opening = enemies(a, b) ? vanguard(a, b, pos) : null
+  if (!opening) return mainPlan(a, b, stance, pos, stats(a))
+  if (opening.disabled) return { ...mainPlan(a, b, stance, pos, stats(a)), opening }
+  const main = mainBody(a, opening)
+  const left = stats(main)
+  left.power = Math.max(1, left.power + opening.bonus)
+  const plan = mainPlan(main, b, stance, pos, left)
+  return { ...plan, opening }
+}
+function openingText(a, b, o) {
+  if (!o || o.disabled) return ''
+  const label = o.injury ? '伤休 1 日退阵' : o.bonus > 0 ? '抢得先机' : o.bonus < 0 ? '阵脚受阻' : '相持'
+  return `前哨${a.units[o.lead].name}迎战${b.units[o.rival].name}（${o.left} 对 ${o.right}），${label}。`
+}
+function battle(a, b, stance = 'guard', pos = null, day) {
   const plan = previewBattle(a, b, stance, pos)
+  const o = plan.opening
+  if (!o || o.disabled) return resolveBattle(a, b, plan, day)
+  // One experience credit per participant. The main clash credits everyone
+  // on its line, so an injured lead or a duel followed by withdrawal needs separate credit.
+  if (o.injury) woundFront(a, o.injury, day, o.lead)
+  if (o.injury || plan.outcome === 'escape') a.units[o.lead].xp++
+  if (plan.outcome === 'escape') b.units[o.rival].xp++
+  // Only the fighter who actually met the lead can recognize it next time.
+  b.units[o.rival].read = { id: a.id, formation: o.formation, terrain: o.terrain, day: day ?? null }
+  const result = resolveBattle(a, b, plan, day)
+  result.report = openingText(a, b, o) + result.report
+  return result
+}
+export { mainBody, previewBattle, battle }
+function resolveBattle(a, b, plan, day) {
   if (plan.outcome === 'unavailable') {
     return { winner: null, report: enemies(a, b) ? '一方无人能战，未交锋。' : '没有可交战的敌队。' }
   }
@@ -273,7 +310,10 @@ export function battle(a, b, stance = 'guard', pos = null, day) {
     }
   }
   if (plan.outcome === 'escape') {
-    return { winner: null, report: `${a.name}绕开了${b.name}，双方未交锋。` }
+    return {
+      winner: null,
+      report: `${a.name}绕开了${b.name}，${plan.opening?.result ? '主阵未交锋' : '双方未交锋'}。`,
+    }
   }
 
   const won = plan.outcome === 'win'

@@ -1,3 +1,5 @@
+import { formationPanel, openingDetail, openingLabel } from './formation-view.js'
+import { vanguardScene } from './vanguard-scene.js'
 import { stances, forecast } from './road-view.js'
 import { combatSkills, skillPanel } from './combat-skill.js'
 import { points } from './map.js'
@@ -49,7 +51,8 @@ function line(side, red, retreat) {
     .reverse()
     .join('')}</g></g>`
 }
-function scene(r) {
+function scene(r, animate = false) {
+  if (r.opening?.result) return vanguardScene(r, animate)
   const escaped = r.plan.outcome === 'escape'
   const ground = terrainAt(r.pos)
   const backdrop =
@@ -80,13 +83,13 @@ function changes(r) {
   )
 }
 function banner(r, btn, animate) {
-  return `<div class="sub"><div>${head(r)}</div>${btn(animate ? '跳过' : '收起', 'hideFight')}</div>${animate ? scene(r) : ''}<div>${changes(r)}</div><div class="sub">${btn('战后详情', 'detail', r.tick)}${btn('回放', 'replay', r.tick)}</div>`
+  return `<div class="sub"><div>${head(r)}</div>${btn(animate ? '跳过' : '收起', 'hideFight')}</div>${animate ? scene(r, true) : openingLabel(r.opening)}<div>${changes(r)}</div><div class="sub">${btn('战后详情', 'detail', r.tick)}${btn('回放', 'replay', r.tick)}</div>`
 }
-function listArmy(side) {
+function listArmy(side, lead) {
   return side.ranks
     .map(
-      (u) =>
-        `<div class="row"><span>${u.name}${u.field ? '' : u.wound ? ' · 伤休中' : ' · 未参战'}${u.hurt ? '<b class="bad"> · 伤休 ' + u.hurt + ' 日</b>' : ''}</span>${u.gain ? `实战 ${u.xp} → ${u.xp + u.gain}${u.promoted ? '<strong>战力 +' + u.promoted + '</strong>' : ''}` : '—'}</div>`,
+      (u, i) =>
+        `<div class="row"><span>${u.name}${i === lead ? (u.main ? ' · 先锋兼主阵' : ' · 先锋') : ''}${u.field ? '' : u.wound ? ' · 伤休中' : ' · 未参战'}${u.hurt ? '<b class="bad"> · 伤休 ' + u.hurt + ' 日</b>' : ''}</span>${u.gain ? `实战 ${u.xp} → ${u.xp + u.gain}${u.promoted ? '<strong>战力 +' + u.promoted + '</strong>' : ''}` : '—'}</div>`,
     )
     .join('')
 }
@@ -94,8 +97,9 @@ function regroup(w, a, r, btn) {
   const b = w.actors.find((u) => u.id === r.enemy)
   if (!b) return ''
   const ongoing = ['patrol', 'escort', 'trade', 'watch', 'contract'].includes(a.mode)
-  return `<h3>再遇${b.name} · 按当前队伍预估</h3>
- <p>${forecast(a, b, b.pos)}。双方恢复和地形可能改变结果。</p>
+  return `<h3>再遇${b.name}预估</h3>
+ ${formationPanel(a, btn, b)}
+ <p>若在${points[b.pos]?.name}与同一队接战，${forecast(a, b, b.pos)}。双方恢复或换地形会改变结果。</p>
  <div class="chips">${Object.entries(stances)
    .map(([k, v]) => btn(v, 'stance', k, k === a.stance ? 'active' : ''))
    .join('')}</div>
@@ -115,7 +119,7 @@ function combatPanel(w, a, btn, chosen, reduce) {
   const recent = w.battles ?? []
   const r = recent.find((f) => f.tick === chosen) ?? recent[0]
   const title = `<div class="sub"><h1>战阵</h1>${btn(reduce ? '开启动效' : '减少动效', 'motion')}</div>`
-  const tactics = `<h3>遇敌姿态</h3><div class="chips">${Object.entries(stances)
+  const tactics = `${formationPanel(a, btn)}<h3>遇敌姿态</h3><div class="chips">${Object.entries(stances)
     .map(([k, v]) => btn(v, 'stance', k, k === a.stance ? 'active' : ''))
     .join('')}</div>${skillPanel(a, btn)}`
   if (!r)
@@ -126,7 +130,8 @@ function combatPanel(w, a, btn, chosen, reduce) {
       btn('选择目标', 'tab', 'actors', 'wide gold')
     )
   const s = r.us
-  const swing = r.plan.strength - s.deployed
+  const bonus = r.opening?.bonus ?? 0
+  const swing = r.plan.strength - s.deployed - bonus
   const morale = s.deployed - s.base - s.experience - s.drill
   const power =
     s.base == null
@@ -147,15 +152,15 @@ function combatPanel(w, a, btn, chosen, reduce) {
   const status =
     r.plan.outcome === 'escape'
       ? '脱离，不计胜负'
-      : `${power}${swing ? ' ' + effect : ''} 对 ${r.plan.enemy}，${r.plan.outcome === 'win' ? '达到制胜线' : '尚差 ' + (r.plan.enemy - r.plan.strength) + ' 点'}`
+      : `${power}${bonus ? ' 前哨 ' + signed(bonus) : ''}${swing ? ' ' + effect : ''} 对 ${r.plan.enemy}，${r.plan.outcome === 'win' ? '达到制胜线' : '尚差 ' + (r.plan.enemy - r.plan.strength) + ' 点'}`
   return `${title}<h3>第 ${Math.floor((r.tick - 1) / 4) + 1} 日 · ${r.contact} · ${field}</h3><p>${points[r.pos]?.name ?? ''}</p>
  <div class="sub"><div>${head(r)}</div>${btn('回放', 'replay', r.tick)}</div>
- <div class="still">${scene(r)}</div>
+ <div class="still">${scene(r)}</div>${openingDetail(r)}
  <p>${r.flank ? '一名卫士分兵封路。' : ''}${status}。${unused}</p>
  <p>${r.summary}${r.defense ?? ''}</p><strong>${changes(r)}</strong>
  ${regroup(w, a, r, btn)}
- <h3>出阵名单 · 实战与伤势</h3>${listArmy(s)}
- <details><summary>敌方 · ${r.them.name}</summary>${listArmy(r.them)}</details>
+ <h3>出阵名单 · 实战与伤势</h3>${listArmy(s, r.opening?.lead)}
+ <details><summary>敌方 · ${r.them.name}</summary>${listArmy(r.them, r.opening?.rival)}</details>
  <p>累计实战与操练达到 3、10、25 时各加 1 战力。战技只认实战次数。</p>
  ${skillPanel(a, btn)}
  <h3>最近交锋 · 最多保留 12 场</h3>${recent.map((f) => btn('第 ' + f.tick + ' 刻　' + head(f), 'battle', f.tick, 'wide ' + (f === r ? 'active' : ''))).join('')}`

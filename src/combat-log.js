@@ -1,5 +1,7 @@
+import { fieldOrder } from './formations.js'
 import {
   previewBattle,
+  mainBody,
   fightingLine,
   stats,
   veteranBonus,
@@ -8,21 +10,24 @@ import {
   formationBonus,
 } from './company.js'
 import { flankForce } from './flank.js'
-function army(a, front) {
-  const line = fightingLine(front)
+function army(a, front, body, opening, lead, escape) {
+  const line = fightingLine(body)
+  const duel = opening?.result
+  const field = fightingLine(front)
   return {
     base: line.reduce((n, u) => n + (roles[u.role]?.power ?? 2), 0),
     experience: line.reduce((n, u) => n + veteranBonus(u), 0),
     drill: formationBonus(front, line.length),
     name: a.name,
     power: stats(a).power,
-    deployed: stats(front).power,
+    deployed: stats(body).power,
     ranks: a.units.map((u) => ({
       name: u.name,
       role: u.role,
       xp: u.xp,
       bonus: veteranBonus(u),
-      field: line.includes(u),
+      field: duel && escape ? u === lead : field.includes(u),
+      main: !escape && line.includes(u),
       wound: u.wounded,
     })),
   }
@@ -30,11 +35,17 @@ function army(a, front) {
 function beginFight(w, a, b, pos, flank, contact) {
   const front = (flank && flankForce(a)) || a
   const plan = previewBattle(front, b, a.stance, pos)
+  const { opening } = plan
+  const body = mainBody(front, opening)
+  const lead = front.units[opening?.lead]
+  const rival = b.units[opening?.rival]
+  const escape = plan.outcome === 'escape'
+  const recorded = opening?.result ? { ...opening, lead: a.units.indexOf(lead) } : opening
   const selected = a.skill ?? 'none'
   const fallback =
     selected === 'none' || plan.skill
       ? ''
-      : skillStatus(front, selected).reason ||
+      : skillStatus(body, selected).reason ||
         (plan.tactic
           ? '器械优先'
           : !['attack', 'adaptive'].includes(a.stance)
@@ -56,9 +67,12 @@ function beginFight(w, a, b, pos, flank, contact) {
       contact,
       flank: front !== a,
       order: a.stance,
-      plan,
-      us: army(a, front),
-      them: army(b, b),
+      formation: fieldOrder(a, pos),
+      automatic: a.formation === 'orders',
+      plan: recorded ? { ...plan, opening: recorded } : plan,
+      ...(recorded ? { opening: recorded } : {}),
+      us: army(a, front, body, opening, lead, escape),
+      them: army(b, b, b, opening, rival, escape),
     },
     gold: a.cash,
     bounty: w.totals.playerRewards ?? 0,
@@ -77,6 +91,13 @@ function settleArmy(side, a) {
 function endFight(w, event, a, b, summary) {
   if (!event) return
   const { record: r } = event
+  const o = r.opening
+  if (o?.result) {
+    w.totals.duels = (w.totals.duels ?? 0) + 1
+    if (o.result === 'win') w.totals.duelWins = (w.totals.duelWins ?? 0) + 1
+    if (o.injury) w.totals.leadWounds = (w.totals.leadWounds ?? 0) + 1
+    if (r.automatic) w.totals.autoLeads = (w.totals.autoLeads ?? 0) + 1
+  }
   r.summary = summary
   r.gold = a.cash - event.gold
   r.bounty = (w.totals.playerRewards ?? 0) - event.bounty
