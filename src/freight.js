@@ -3,6 +3,7 @@ import { goods, quote, trade } from './market.js'
 import { delayEstimate, lookout } from './march.js'
 import { previewBattle } from './company.js'
 import { hazardsFor } from './routing.js'
+import { acceptShipment } from './depot.js'
 
 const locations = Object.keys(towns)
 const kinds = Object.keys(goods)
@@ -49,7 +50,17 @@ function offer(w, a, job, project = true) {
       for (const to of job?.to ? [job.to] : locations) {
         if (!loaded && to === from) continue
         const buyer = w.markets[to]
-        const n = Math.min(buyer.target[good] - buyer.stock[good], available)
+        const site = a.kind === 'merchant' && w.depots?.[to]
+        const depot =
+          site?.good === good &&
+          site.bid > (loaded && a.freight?.good === good ? (a.freight.unitCost ?? 0) : 0)
+            ? site
+            : null
+        const volume = depot
+          ? Math.min(depot.capacity - depot.cargo[good], Math.floor(depot.cash / depot.bid))
+          : 0
+        const gap = Math.max(0, buyer.target[good] - buyer.stock[good])
+        const n = Math.min(gap + volume, available)
         if (n <= 0) continue
         const allowance = extra(a.pos === from ? to : from)
         const unsafe =
@@ -62,22 +73,28 @@ function offer(w, a, job, project = true) {
         const packing = !loaded && (a.secure === true || unsafe) ? 1 : 0
         const length =
           distance[a.pos][from] + distance[from][to] + (loaded ? 1 : 2) + allowance + packing
-        let cost = 0,
+        let depotCount = 0,
+          cost = 0,
           revenue = 0
         for (let i = 0; i < n; i++) {
           const ask = loaded
             ? 0
             : quote({ target: seller.target, stock: { [good]: seller.stock[good] - i } }, good).buy
-          const bid = quote(
-            { target: buyer.target, stock: { [good]: buyer.stock[good] + i } },
-            good,
-          ).sell
-          if (
-            bid <= ask ||
-            revenue + bid > buyer.cash ||
-            (!loaded && cost + ask + Math.ceil(length / 4) * a.units.length > a.cash)
-          )
+          // Both buyers are in the same town. The public bid falls after
+          // each unit. Ties go to the market, and neither buyer may overdraw.
+          const publicCount = i - depotCount
+          const publicBid =
+            publicCount < gap
+              ? quote({ target: buyer.target, stock: { [good]: buyer.stock[good] + publicCount } }, good)
+                  .sell
+              : 0
+          const publicSpent = revenue - depotCount * (depot?.bid ?? 0)
+          const local = publicSpent + publicBid <= buyer.cash ? publicBid : 0
+          const useDepot = depotCount < volume && depot.bid > local
+          const bid = useDepot ? depot.bid : local
+          if (bid <= ask || (!loaded && cost + ask + Math.ceil(length / 4) * a.units.length > a.cash))
             break
+          if (useDepot) depotCount++
           cost += ask
           revenue += bid
           const score = (revenue - cost) / length
@@ -94,6 +111,7 @@ function offer(w, a, job, project = true) {
               length,
               allowance,
               packing,
+              ...(depotCount ? { depot: true, depotCount } : {}),
             }
         }
       }
@@ -108,7 +126,16 @@ export function proposal(w, a, job = null, project = true) {
   if (a.errand?.phase === 'export') return offer(w, a, { from: a.pos }, project)
   // A spot quote at a passing town must not silently change the buyer.
   if (a.freight && a.cargo[a.freight.good]) {
-    const promised = offer(w, a, a.freight, project)
+    // A cut to the advertised bid releases the merchant to compare all
+    // buyers. A player cannot lure a full caravan and force a 1 G sale.
+    const d = w.depots?.[a.freight.to]
+    const cut =
+      a.freight.depot &&
+      (d?.good !== a.freight.good ||
+        d.bid < a.freight.bid ||
+        d.cash < d.bid ||
+        d.cargo[d.good] >= d.capacity)
+    const promised = !cut && offer(w, a, a.freight, project)
     if (promised) return promised
   }
   return offer(w, a, null, project)
@@ -207,15 +234,34 @@ export function marketTurn(w, a, note, work) {
     return work(w, a)
   }
   const { from, to, good, count, loaded } = deal
-  if (loaded && a.freight?.good === good && a.freight.to !== to) {
-    note(w, `${a.name}原买家不能收货，改送${towns[to].name}。`, a)
+  if (
+    loaded &&
+    a.freight?.good === good &&
+    (a.freight.to !== to || !!a.freight.depot !== !!deal.depot)
+  ) {
+    if (a.freight.to !== to) note(w, `${a.name}原买家不能收货，改送${towns[to].name}。`, a)
     a.freight.to = to
+    if (deal.depot) a.freight.depot = true
+    else {
+      delete a.freight.depot
+      delete a.freight.bid
+    }
   }
+  if (loaded && deal.depot && a.freight?.good === good) a.freight.bid = w.depots[to].bid
   const target = loaded ? to : from
   if (a.pos !== target) return target
   const start = a.cash
   let moved = 0
-  while (moved < count && trade(w.markets[target], a, good, loaded ? 'sell' : 'buy')) moved++
+  // The quote above already split this delivery at current marginal prices.
+  // A fixed warehouse bid does not change the market's price schedule.
+  const warehouseUnits = loaded ? (deal.depotCount ?? 0) : 0
+  while (moved < count - warehouseUnits && trade(w.markets[target], a, good, loaded ? 'sell' : 'buy'))
+    moved++
+  let delivered = 0
+  while (delivered < warehouseUnits && acceptShipment(w.depots[to], a, good)) {
+    delivered++
+    moved++
+  }
   a.busy = true
   if (loaded) {
     w.totals.sold += moved
@@ -225,12 +271,17 @@ export function marketTurn(w, a, note, work) {
     if (a.freight?.good === good && !a.cargo[good]) a.freight = null
   } else {
     a.freight = { from, to, good, loadedAt: w.tick }
+    if (a.kind === 'merchant' && moved) a.freight.unitCost = Math.floor(deal.cost / moved)
+    if (deal.depot) {
+      a.freight.depot = true
+      a.freight.bid = w.depots[to].bid
+    }
     if (deal.packing && moved) a.packing = moved
     if (a.errand?.phase === 'export') a.errand.phase = 'return'
   }
   note(
     w,
-    `${a.name}在${towns[target].name}${loaded ? '交付' : '购入'}${moved}份${goods[good]}，${loaded ? '+' : '−'}${Math.abs(a.cash - start)} G${loaded ? '' : '，送往' + towns[to].name}。`,
+    `${a.name}在${towns[target].name}${loaded ? '交付' : '购入'}${moved}份${goods[good]}${delivered ? '（入仓 ' + delivered + ' 件）' : ''}，${loaded ? '+' : '−'}${Math.abs(a.cash - start)} G${loaded ? '' : '，送往' + towns[to].name + (deal.depot ? '仓库' : '')}。`,
     a,
   )
   if (loaded) {

@@ -10,6 +10,7 @@
     "payroll": "node payroll-study.js",
     "competition": "node competition-study.js",
     "cargo": "node cargo-study.js",
+    "depot": "node depot-study.js",
     "simulate": "node simulate.js"
   }
 }

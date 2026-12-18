@@ -1,4 +1,5 @@
 import { raidTarget } from './raids.js'
+import { depotIssue, executeDepot, settleDepots } from './depot.js'
 import { loaded, seize, reclaim, sellSpoils } from './spoils.js'
 import { closeAccounts } from './accounts.js'
 import { standDown, recall, autoRecallCost } from './roster.js'
@@ -167,7 +168,16 @@ export function command(w, cmd) {
     return true
   }
   if (type === 'supply' && (!Object.hasOwn(towns, to) || !Object.hasOwn(goods, good))) return false
-  if (['buy', 'sell', 'recruit'].includes(type)) {
+  if (type === 'depot') {
+    if (depotIssue(w, a, cmd)) return false
+    if (cmd.action === 'policy') {
+      note(w, executeDepot(w, a, cmd), a)
+      return true
+    }
+    a.pending = { ...cmd }
+    if (cmd.action === 'store' || cmd.action === 'take') a.pending.good = w.depots[to].good
+    a.mode = 'rest'
+  } else if (['buy', 'sell', 'recruit'].includes(type)) {
     if (
       !w.markets[a.pos] ||
       (type === 'recruit' ? !Object.hasOwn(roles, role) : !Object.hasOwn(goods, good))
@@ -268,6 +278,12 @@ function plan(w, a) {
   a.bid = null
   a.haul = null
   if (a.shift) return a.shift.pos
+  if (a.pending?.type === 'depot') {
+    note(w, executeDepot(w, a, a.pending), a)
+    a.busy = true
+    delete a.pending
+    return null
+  }
   if (a.pending) {
     const { type, good, role } = a.pending
     const before = a.cash
@@ -634,6 +650,7 @@ export function tick(w) {
       note(w, '抵达' + points[a.pos].name + '。', a)
     }
   if (w.tick % 4 === 0) {
+    if (w.depots) settleDepots(w, note)
     produce(w.markets, w.tick / 4)
     w.totals.forged += w.markets.iron.last.forged
     for (const m of Object.values(w.markets)) w.totals.missed += sum(m.last.shortage)

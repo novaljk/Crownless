@@ -6,7 +6,7 @@ export function closeAccounts(w, a) {
   if (!a) return
   const history = (w.accounts ??= [])
   history.push({
-    cash: a.cash + (a.shift ? bond : 0),
+    cash: a.cash + (a.shift ? bond : 0) + Object.values(w.depots ?? {}).reduce((n, d) => n + d.cash, 0),
     wages: a.lastPaid ?? 0,
     unpaid: a.shortfall ?? 0,
     watch: w.totals.contractPay ?? 0,

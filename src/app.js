@@ -10,10 +10,19 @@ import { goods, quote } from './market.js'
 import { createClock, configure, sync } from './clock.js'
 import { forecast, travelView, roadPanel, stances } from './road-view.js'
 import { supplyCheck } from './freight.js'
+import { depotPanel } from './depot-view.js'
 
 const el = (id) => document.getElementById(id)
 const key = 'crownless-world-v1'
-const names = { plan: '指挥', market: '市场', team: '队伍', actors: '追踪', rule: '保供' }
+const names = {
+  plan: '指挥',
+  market: '市场',
+  team: '队伍',
+  actors: '追踪',
+  rule: '保供',
+  warehouse: '货仓',
+}
+let depotGood = 'grain'
 const goodIds = Object.keys(goods)
 const load = (a) => Object.values(a.cargo).reduce((n, v) => n + v, 0)
 let w,
@@ -63,6 +72,10 @@ function shipment(a) {
   const f = a.freight
   if (!f) return ''
   const m = w.markets[f.to]
+  if (f.depot) {
+    const d = w.depots[f.to]
+    return `<p>${towns[f.from].name} → ${towns[f.to].name}货仓 · ${goods[f.good]} × ${a.cargo[f.good]}<br>${d.good === f.good && d.bid ? '现收 ' + d.bid + ' G，余款 ' + d.cash + ' G。' : '委托已变，可能改卖。'}</p>`
+  }
   return `<p>${towns[f.from].name} → ${towns[f.to].name} · ${goods[f.good]} × ${a.cargo[f.good]}<br>目的地尚缺 ${Math.max(0, m.target[f.good] - m.stock[f.good])} 份，尚未锁价。</p>`
 }
 function rulePanel(a) {
@@ -310,6 +323,7 @@ function market(a) {
       return `<tr><td>${goods[g]}</td><td class="${wanted ? 'good' : ''}">${m.stock[g]} / ${m.target[g]}</td><td>${a.cargo[g]}</td><td>${at ? btn(buy, 'buy', g, '', !m.stock[g] || buy > a.cash || load(a) >= a.capacity) : m.stock[g] ? buy : '—'}</td><td>${at ? btn(wanted ? sell : '—', 'sell', g, '', !wanted || !a.cargo[g]) : wanted ? sell : '—'}</td></tr>`
     })
     .join('')}</tbody></table>
+  ${btn(w.depots?.[selected] ? '查看当地货仓 · ' + w.depots[selected].cash + ' G' : '在这里开仓', 'warehouse', selected, 'wide')}
   <div class="sub"><h3>补货请求 · 按交付时成交</h3>${btn('设为保供地', 'chooseTown', selected)}</div>
   ${
     requests(w)
@@ -344,7 +358,7 @@ function team(a) {
   ${
     past
       ? `<div class="sub"><h3>近 ${past.days} 日收支</h3><strong class="${past.cash < 0 ? 'bad' : 'good'}">${past.cash > 0 ? '+' : ''}${past.cash} G</strong></div>
-   <p>驻守费 ${past.watch} · 押金损失 ${past.lost} · 护卫费 ${past.fees}<br>发薪 ${past.paid} · 未付 ${past.unpaid}。计入未退押金，货物未折价。</p>`
+   <p>驻守费 ${past.watch} · 押金损失 ${past.lost} · 护卫费 ${past.fees}<br>发薪 ${past.paid} · 未付 ${past.unpaid}。计入未退押金和各仓现钱，货物未折价。只用随身资金发薪。</p>`
       : ''
   }
   <div class="card">
@@ -421,18 +435,21 @@ function draw() {
   ]
     .map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`)
     .join('')
-  const view = travelView(w, a, tab === 'market' ? selected : null)
+  const view = travelView(w, a, tab === 'market' || tab === 'warehouse' ? selected : null)
   el('chart').innerHTML = render(w, selected, tab === 'actors' ? focus : 'us', view)
   el('road').innerHTML = roadPanel(a, view, btn)
   el('tabs').innerHTML = Object.entries(names)
     .map(([k, v]) => btn(v, 'tab', k, k === tab ? 'on' : ''))
     .join('')
   if (
-    tab !== 'rule' ||
+    !['rule', 'warehouse'].includes(tab) ||
     !el('panel').contains(document.activeElement) ||
     document.activeElement.tagName !== 'SELECT'
   )
-    el('panel').innerHTML = { plan, team, actors, market, rule: rulePanel }[tab](a)
+    el('panel').innerHTML =
+      tab === 'warehouse'
+        ? depotPanel(w, a, selected, depotGood, btn)
+        : { plan, team, actors, market, rule: rulePanel }[tab](a)
   el('filter').textContent = personal ? '查看全境' : '只看本团'
   el('journal').innerHTML =
     w.log
@@ -463,6 +480,7 @@ function save() {
 function runTick() {
   tick(w)
 }
+const warehouseCash = () => Object.values(w.depots ?? {}).reduce((n, d) => n + d.cash, 0)
 async function update() {
   if (catchingUp) return
   let count = 0
@@ -471,6 +489,7 @@ async function update() {
   // Keep the prior snapshot intact until the entire elapsed interval is settled.
   catchingUp = true
   const cash = p().cash,
+    stored = warehouseCash(),
     units = w.totals.playerSales,
     wins = w.totals.playerWins
   document.body.inert = true
@@ -482,7 +501,7 @@ async function update() {
     runTick()
   }
   if (count > 1)
-    offline = `离开期间经过 ${count} 刻，资金变化 ${p().cash - cash} G，交货 ${w.totals.playerSales - units} 份，获胜 ${w.totals.playerWins - wins} 次 · `
+    offline = `离开期间经过 ${count} 刻，随身资金变化 ${p().cash - cash} G${w.depots ? '，仓款变化 ' + (warehouseCash() - stored) + ' G' : ''}，交货 ${w.totals.playerSales - units} 份，获胜 ${w.totals.playerWins - wins} 次 · `
   document.body.inert = false
   catchingUp = false
   draw()
@@ -525,6 +544,26 @@ function start() {
   }
   document.addEventListener('change', (e) => {
     const input = e.target
+    if (input.id.startsWith('depot') && tab === 'warehouse') {
+      sync(clock, Date.now(), runTick)
+      if (input.id === 'depotTown') selected = input.value
+      else if (input.id === 'depotGood' && !w.depots?.[selected]) depotGood = input.value
+      else {
+        const key = { depotGood: 'good', depotBid: 'bid', depotFloor: 'floor', depotKeep: 'keep' }[
+          input.id
+        ]
+        command(w, {
+          type: 'depot',
+          action: 'policy',
+          to: selected,
+          [key]: key === 'good' ? input.value : Number(input.value),
+        })
+      }
+      input.blur()
+      draw()
+      save()
+      return
+    }
     if (input.id === 'ruleTown') ruleTown = input.value
     else if (input.id === 'ruleGood') ruleGood = input.value
     else if (input.id === 'ruleLimit') ruleLimit = Number(input.value)
@@ -560,6 +599,7 @@ function start() {
       case 'reset':
         if (confirm('重开会覆盖这份本机存档。确认重新开始？')) {
           w = createWorld()
+          depotGood = 'grain'
           clock = createClock(Date.now())
           tab = 'plan'
           focus = 'us'
@@ -586,6 +626,11 @@ function start() {
         break
       case 'tab':
         tab = id
+        if (tab === 'warehouse') {
+          if (!towns[selected]) selected = Object.keys(w.depots ?? {})[0] ?? 'gray'
+          following = false
+          break
+        }
         if (tab === 'rule' && p().reserve) {
           const r = p().reserve
           ruleTown = r.to
@@ -595,6 +640,16 @@ function start() {
         }
         if (tab !== 'market') following = true
         break
+      case 'warehouse':
+        tab = 'warehouse'
+        selected = id
+        following = false
+        break
+      case 'depot': {
+        const [action, to, good] = id.split(':')
+        if (command(w, { type: 'depot', action, to, good })) runTick()
+        break
+      }
       case 'entity':
         focus = id
         tab = id === 'us' && tab !== 'actors' ? 'plan' : 'actors'

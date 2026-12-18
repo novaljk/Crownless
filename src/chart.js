@@ -85,6 +85,11 @@ export function render(w, focus, actorId, view) {
       : `<circle class="rim" r="${loads ? 8 : 5}" stroke="#644a30" fill="${fill}" stroke-width="2"/>`
     chart += `<g role="button" tabindex="0" data-act="loc" data-id="${id}" aria-label="${name}" transform="translate(${x} ${y})"><title>${name}${loads ? ` · 近七日载货 ${loads} 趟，有护卫 ${guarded} 趟` : ''}</title>
       <circle r="19" fill="transparent"/>${selected ? '<circle r="26" stroke="#a8691e" stroke-width="3" fill="none"/>' : ''}${label}</g>`
+    if (w.depots?.[id]) {
+      const d = w.depots[id]
+      chart += `<g role="button" tabindex="0" data-act="warehouse" data-id="${id}" aria-label="${name}货仓" transform="translate(${x + 32} ${y - 12})"><title>${name}货仓 · ${d.cargo[d.good]}/${d.capacity} · ${d.cash} G</title>
+      <rect class="rim" x="-12" y="-12" width="24" height="24" rx="5" stroke="#fff0b6" stroke-width="2" fill="#28574a"/><text text-anchor="middle" y="5" fill="#fff0b6" font-size="15">仓</text></g>`
+    }
     const group = w.actors.filter((a) => a.pos === id)
     group.forEach((a, i) => {
       const dy = towns[id] ? -39 : -21
