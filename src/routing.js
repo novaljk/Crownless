@@ -16,7 +16,8 @@ export function scoutsSee(w, actor) {
   if (!ready || actor.cooldown || actor.kind === 'raider' || !reach.has(actor.pos)) return []
   const sight = Math.min(3, 1 + scouts)
   return w.actors.filter((enemy) => {
-    if (enemy.kind !== 'raider' || enemy.cooldown || !reach.has(enemy.pos)) return false
+    if (enemy.kind !== 'raider' || enemy.cooldown || enemy.recovering || !reach.has(enemy.pos))
+      return false
     const distance = route(actor.pos, enemy.pos).length
     return (distance > 0 || actor.pos === enemy.pos) && distance <= sight && stats(enemy).ready > 0
   })

@@ -245,6 +245,9 @@ footer,
   font-size: 14px;
 }
 .row > button,
+.sub > button {
+  flex-shrink: 0;
+}
 .sub > button,
 td button,
 footer button {

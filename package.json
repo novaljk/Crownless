@@ -6,6 +6,7 @@
     "start": "node server.js",
     "test": "node --test",
     "routes": "node route-study.js",
+    "patrols": "node patrol-study.js",
     "simulate": "node simulate.js"
   }
 }

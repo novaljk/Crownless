@@ -1,3 +1,4 @@
+import { trafficAt } from './traffic.js'
 import { towns, roads, points, route } from './map.js'
 const colors = { player: '#e7ac40', merchant: '#267667', guard: '#426198', raider: '#a6422a' }
 function land() {
@@ -74,13 +75,15 @@ export function render(w, focus, actorId, view) {
   for (const [id, { name, x, y }] of Object.entries(points)) {
     const large = ['gray', 'fort', 'iron'].includes(id)
     const selected = id === focus
+    const { loads, guarded } = trafficAt(w, id)
+    const fill = !loads ? '#fae4b2' : guarded * 2 >= loads ? '#448c83' : '#db7d33'
     const label = towns[id]
       ? `<circle class="rim" r="${large ? 21 : 16}" fill="${selected ? '#704c22' : '#344941'}" stroke="#f4db97" stroke-width="2.5"/>
       <path fill="#ffedbc" d="${large ? 'M-12 10V-10H-8V-6H-4V-10H0V-6H4V-10H8V-6H12V10H3V4A3 3 0 0 0 -3 4V10Z' : 'M-11 -1L0 -10 11 -1H8V7H2V1H-2V7H-8V-1Z'}"/>
       <rect x="-40" y="23" width="80" height="27" fill="#fbf0cb" rx="4" stroke="#a59161"/>
       <text text-anchor="middle" fill="#302f22" font-size="18" font-weight="bold" y="43">${name}</text>`
-      : '<circle class="rim" r="5" stroke="#644a30" fill="#fae4b2" stroke-width="2"/>'
-    chart += `<g role="button" tabindex="0" data-act="loc" data-id="${id}" aria-label="${name}" transform="translate(${x} ${y})"><title>${name}</title>
+      : `<circle class="rim" r="${loads ? 8 : 5}" stroke="#644a30" fill="${fill}" stroke-width="2"/>`
+    chart += `<g role="button" tabindex="0" data-act="loc" data-id="${id}" aria-label="${name}" transform="translate(${x} ${y})"><title>${name}${loads ? ` · 近七日载货 ${loads} 趟，有护卫 ${guarded} 趟` : ''}</title>
       <circle r="19" fill="transparent"/>${selected ? '<circle r="26" stroke="#a8691e" stroke-width="3" fill="none"/>' : ''}${label}</g>`
     const group = w.actors.filter((a) => a.pos === id)
     group.forEach((a, i) => {

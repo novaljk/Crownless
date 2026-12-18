@@ -107,7 +107,7 @@ export function configureSupply(w, a, { to, good, limit, backhaul = false }) {
 export function supplyCheck(w, a, rule = a.reserve, at = w.tick + 1) {
   if (!rule) return { reason: '未设置' }
   if (a.errand) return { reason: '本趟已出发，新条件下趟生效' }
-  if (!['trade', 'patrol', 'escort', 'work'].includes(a.mode))
+  if (!['trade', 'patrol', 'watch', 'escort', 'work'].includes(a.mode))
     return { reason: '选好持续命令后才会出发' }
   if (a.stall) return { reason: '先完成战后整货' }
   if (!a.units.some((u) => !u.wounded)) return { reason: '无人可出勤' }

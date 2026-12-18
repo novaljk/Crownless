@@ -1,3 +1,6 @@
+import { raidTarget } from './raids.js'
+import { payrollResponse, muster, readyToReturn } from './muster.js'
+import { ambushPoint, recordTraffic, onDuty } from './traffic.js'
 import { towns, points, advance } from './map.js'
 import { createMarkets, goods, quote, trade, produce } from './market.js'
 import { createCompany, stats, recruit, roles, battle, upkeep } from './company.js'
@@ -13,6 +16,7 @@ export const modes = {
   rest: '原地休整',
   trade: '自主跑商',
   patrol: '巡路讨赏',
+  watch: '驻守路点',
   work: '当地谋生',
   move: '前往目的地',
   supply: '运送缺货',
@@ -92,6 +96,7 @@ export function command(w, cmd) {
     a.stance = cmd.value
     return true
   }
+  if (type === 'watch' && (!Object.hasOwn(points, to) || towns[to])) return false
   if (type === 'move' && !Object.hasOwn(points, to)) return false
   if (type === 'hunt' && (!byId(w, id) || id === a.id)) return false
   if (type === 'escort' && byId(w, id)?.kind !== 'merchant') return false
@@ -130,8 +135,15 @@ export function command(w, cmd) {
   if (type !== 'trade') a.freight = null
   a.recovering = false
   a.jobTown = null
-  a.goal = type === 'move' ? to : null
-  a.job = type === 'supply' ? { to, good } : ['hunt', 'escort'].includes(type) ? { id } : null
+  a.goal = type === 'move' || type === 'watch' ? to : null
+  a.job =
+    type === 'watch'
+      ? { to }
+      : type === 'supply'
+        ? { to, good }
+        : ['hunt', 'escort'].includes(type)
+          ? { id }
+          : null
   return true
 }
 
@@ -176,7 +188,17 @@ function plan(w, a) {
     return null
   }
   if (a.errand) return marketTurn(w, a, note, work)
-  if (a.mode === 'patrol' || a.mode === 'trade' || a.mode === 'escort') {
+  if (a.kind === 'guard' || a.kind === 'raider') {
+    if (a.recovering) {
+      const unit = towns[a.pos] && muster(a)
+      if (unit) {
+        a.busy = true
+        note(w, a.name + '花 6 G 召回' + unit.name + '，参战 ' + unit.xp + ' 次。', a)
+        return null
+      }
+      return work(w, a)
+    }
+  } else if (['watch', 'patrol', 'trade', 'escort'].includes(a.mode)) {
     const wage = a.units.length
     if (a.cash >= wage * 6 || (a.mode === 'trade' && sum(a.cargo))) a.recovering = false
     else if (a.cash < wage * 4 && wage < 5) a.recovering = true
@@ -184,6 +206,7 @@ function plan(w, a) {
   }
   considerSupply(w, a, note)
   if (a.mode === 'trade' || a.mode === 'supply' || a.errand) return marketTurn(w, a, note, work)
+  if (a.mode === 'watch') return a.job.to
   if (a.mode === 'work') return work(w, a)
   if (a.mode === 'move') return a.goal
   if (a.mode === 'hunt') return byId(w, a.job.id)?.pos
@@ -191,21 +214,23 @@ function plan(w, a) {
   if (a.mode === 'rest') return null
   const raiding = a.kind === 'raider'
   const view = 3 + stats(a).scouts
-  const marks = w.actors.filter((b) => {
-    if (raiding)
-      return (
+  if (raiding) {
+    if (a.intent) return a.intent.pos
+    if (a.ambush) return a.ambush
+  } else {
+    const marks = w.actors.filter(
+      (b) =>
+        b.kind === 'raider' &&
         !b.cooldown &&
-        ['merchant', 'player'].includes(b.kind) &&
-        !towns[b.pos] &&
-        distance[a.pos][b.pos] <= view
-      )
-    return b.kind === 'raider' && !b.cooldown && (w.bounties[b.id] || distance[a.pos][b.pos] <= view)
-  })
-  if (!a.cooldown && marks.length)
-    return nearest(
-      a.pos,
-      marks.map((b) => b.pos),
+        !(b.recovering && towns[b.pos]) &&
+        (w.bounties[b.id] || distance[a.pos][b.pos] <= view),
     )
+    if (!a.cooldown && marks.length)
+      return nearest(
+        a.pos,
+        marks.map((b) => b.pos),
+      )
+  }
   const circuit = raiding
     ? ['iron-pine-1', 'gray-iron-1', 'gray-wheat-1', 'gray-reed-1', 'gray-fort-2']
     : ['gray', 'iron', 'fort', 'wheat']
@@ -292,6 +317,14 @@ export function tick(w) {
   // All decisions use the same cooldown snapshot. A shift in who bids first
   // may affect goods and jobs but cannot make a target invisible.
   for (const a of w.actors) if (a.cooldown > 0) a.cooldown--
+  for (const a of w.actors) {
+    if (a.kind !== 'guard' && a.kind !== 'raider') continue
+    if (a.recovering && towns[a.pos] && readyToReturn(a)) {
+      a.recovering = false
+      a.jobTown = null
+      note(w, a.name + '已备足五日军饷，重返道路。', a)
+    }
+  }
   const waiting = new Set()
   const onErrand = new Set(w.actors.filter((a) => a.errand).map((a) => a.id))
   for (const a of w.actors) {
@@ -317,6 +350,14 @@ export function tick(w) {
       }
     }
   }
+  const pursuits = new Map()
+  for (const a of w.actors) {
+    if (a.mode === 'hunt' && !waiting.has(a.id)) pursuits.set(a.id, a.job.id)
+    if (a.mode !== 'raid') continue
+    a.intent = waiting.has(a.id) ? null : raidTarget(w, a)
+    a.ambush = a.intent || a.cooldown || a.recovering || waiting.has(a.id) ? null : ambushPoint(w, a)
+  }
+  const starts = new Map(w.actors.map((a) => [a.id, a.pos]))
   for (let i = 0; i < n; i++) {
     const a = w.actors.find((p) => p.priority === (i + w.tick - 1) % n)
     if (!a) continue
@@ -354,6 +395,7 @@ export function tick(w) {
   }
 
   const contacts = advance(w.actors, goals)
+  recordTraffic(w, starts, escorts)
   const enemyPairs = []
   for (const [x, y] of contacts) {
     const a = byId(w, x),
@@ -366,9 +408,12 @@ export function tick(w) {
   // Both merchant and escort see the same attacker. Resolve their contact
   // once, including the case where the escort slips away without fighting.
   const paired = new Set([...escorts.values()].map((e) => e.a.id))
-  enemyPairs.sort(([a], [b]) => Number(escorts.has(b.id)) - Number(escorts.has(a.id)))
+  const priority = (a) =>
+    escorts.get(a.id)?.eligible ? 3 : onDuty(a) ? (a.mode === 'watch' ? 2 : 1) : 0
+  enemyPairs.sort(([a], [b]) => priority(b) - priority(a))
   for (const [ally, enemy] of enemyPairs) {
     if (paired.has(ally.id) || enemy.cooldown) continue
+    if (enemy.recovering && !onDuty(ally) && pursuits.get(ally.id) !== enemy.id) continue
     const e = escorts.get(ally.id)
     if (e?.eligible && !e.a.cooldown) {
       const result = encounter(w, e.a, enemy)
@@ -406,6 +451,17 @@ export function tick(w) {
     w.worked = {}
     for (const a of w.actors) {
       const paid = upkeep(a, !a.busy)
+      a.shortfall = a.units.length - paid
+      const withdrawn = payrollResponse(a, paid)
+      if (withdrawn) note(w, a.name + '连续两夜欠饷，' + withdrawn.name + '转入后备。', a)
+      if (
+        (a.kind === 'guard' || a.kind === 'raider') &&
+        (a.reserves.length || a.cash < a.units.length)
+      ) {
+        if (!a.recovering) note(w, a.name + '不足一日薪饷，回城筹钱。', a)
+        a.recovering = true
+        a.intent = a.ambush = null
+      }
       if (a.kind === 'player' && paid < a.units.length)
         note(w, '薪饷不足，士气下降。可在聚落理货复业。', a)
       a.busy = false

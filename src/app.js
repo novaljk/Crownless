@@ -1,3 +1,4 @@
+import { trafficAt, onDuty } from './traffic.js'
 import { createWorld, tick, command, proposal, requests, modes } from './world.js'
 import { towns, points, route } from './map.js'
 import { render } from './chart.js'
@@ -43,6 +44,7 @@ function state(a) {
     ]
   if (a.pending) return '准备交易或招募'
   if (a.recovering) return '补充军饷'
+  if (a.mode === 'watch') return '驻守路点'
   if (a.mode === 'move') return '前往' + points[a.goal].name
   if (a.mode === 'escort') return '护送' + w.actors.find((b) => b.id === a.job.id).name
   if (a.mode === 'hunt') return '追踪' + w.actors.find((b) => b.id === a.job.id).name
@@ -68,9 +70,9 @@ function rulePanel(a) {
   const reserved = rule
     ? `${towns[rule.to].name} · ${goods[rule.good]} ≤ ${rule.limit} 份${rule.backhaul ? ' · 顺带余货' : ''}`
     : '未设保供命令'
-  const inactive = !['work', 'trade', 'patrol', 'escort'].includes(a.mode)
+  const inactive = !['work', 'trade', 'patrol', 'watch', 'escort'].includes(a.mode)
   return `<div class="sub"><h1>保供</h1><strong>${a.errand ? '正在执行' : !rule ? '未启用' : inactive ? '待命' : '监看中'}</strong></div>
-    <p>${reserved}${rule && inactive ? '。选择跑商、护商、巡路或谋生后生效。' : ''}</p>
+    <p>${reserved}${rule && inactive ? '。选择跑商、护商、巡路、驻守或谋生后生效。' : ''}</p>
     <div class="grid">
       <label>送到<select id="ruleTown">${options(
         Object.entries(towns).map(([id, t]) => [id, t.name]),
@@ -93,7 +95,51 @@ function rulePanel(a) {
     <p>空载到镇后检查库存，每次只照看一地一货。完成后恢复原命令，至少隔四刻才再次改派。更新不改变在途安排。</p>
     <span class="muted">累计保供 ${w.totals.supplied ?? 0} 份 · 护卫费 ${w.totals.fees ?? 0} G</span>`
 }
+function watchPanel(a, pos) {
+  const { loads, guarded } = trafficAt(w, pos)
+  const assigned = a.mode === 'watch' && a.job.to === pos
+  const threats = w.actors.filter(
+    (b) =>
+      b.kind === 'raider' &&
+      !b.recovering &&
+      !b.cooldown &&
+      stats(b).ready &&
+      route(pos, b.pos).length <= 1,
+  )
+  const status =
+    a.errand && assigned
+      ? '保供中'
+      : !assigned
+        ? ''
+        : onDuty(a)
+          ? '已到岗'
+          : a.recovering
+            ? '正在筹饷'
+            : a.pos !== pos
+              ? '赶路中'
+              : '暂不能迎敌'
+  return `<div class="card">
+   <div class="sub"><h3>${assigned ? points[pos].name : '近七日货流'}</h3><strong>${status}</strong></div>
+   <h2>近七日 ${loads} 趟载货 · ${guarded} 趟有护卫</h2>
+   <p>蓝绿点至少半数有护卫，橙点落单居多，容易引来埋伏。</p>
+   ${threats.map((b) => `<p>${b.name}距此一步内 · ${forecast(a, b)}</p>`).join('')}
+   <p>驻守期间优先接敌，每日薪饷 ${a.units.length} G。只收战利品与悬赏，无固定报酬。</p>
+   ${assigned ? btn('结束驻守', 'mode', 'rest', 'wide') : btn('驻守这里', 'watch', pos, 'wide gold')}</div>`
+}
+function forces(a) {
+  if (!['raider', 'guard'].includes(a.kind)) return ''
+  const reserve = a.reserves?.length ?? 0
+  const status = a.recovering
+    ? '回城理货，召齐人手并备足五日薪饷再出发。'
+    : a.intent
+      ? `上刻盯上${w.actors.find((b) => b.id === a.intent.id)?.name}。${a.intent.reason}`
+      : a.ambush
+        ? `上刻选择在${points[a.ambush].name}设伏。`
+        : ''
+  return `<p>在册 ${a.units.length} · 后备 ${reserve} · 现钱 ${a.cash} G<br>${status}</p>`
+}
 function activePlan(a) {
+  if (a.mode === 'watch' && !a.errand) return watchPanel(a, a.job.to)
   if (a.mode === 'move' || a.mode === 'patrol' || a.mode === 'hunt') {
     const t = w.totals
     const goal = a.mode === 'hunt' ? w.actors.find((b) => b.id === a.job.id).pos : a.goal
@@ -101,11 +147,23 @@ function activePlan(a) {
     return `<div class="card">
     <h3>${goal ? points[goal].name : '巡路讨赏'}</h3>
     <p>${goal ? '相距 ' + left + ' 步。' : ''}绕行、战后整货与脱离追兵都要花时间。每晚发薪 ${stats(a).wage} G。</p>
+    ${
+      a.mode === 'patrol'
+        ? w.actors
+            .filter((b) => b.kind === 'raider' && !b.recovering)
+            .map((b) => `<p>${b.name} · ${forecast(a, b)}</p>`)
+            .join('')
+        : ''
+    }
     <h2>本团历次出行</h2>
     <p>${t.playerWins} 胜 · ${t.losses ?? 0} 败 · ${t.injuries ?? 0} 人次受伤<br>绕行 ${t.detours ?? 0} 次 · 等候 ${t.waits ?? 0} 刻 · 脱离 ${t.escapes ?? 0} 次</p></div>`
   }
   const base =
-    a.mode === 'escort' ? '护送' + w.actors.find((b) => b.id === a.job.id).name : modes[a.mode]
+    a.mode === 'watch'
+      ? '驻守' + points[a.job.to].name
+      : a.mode === 'escort'
+        ? '护送' + w.actors.find((b) => b.id === a.job.id).name
+        : modes[a.mode]
   if (a.errand)
     return `<div class="card"><h3>保供后恢复${base}</h3>
     <h2>${towns[a.errand.to].name} · ${goods[a.errand.good]}</h2>
@@ -132,7 +190,7 @@ function plan(a) {
     adaptive: '能守则守，否则优先脱离，必要时强攻取胜。脱离会让商队自行接敌。',
   }
   return `<div class="sub"><h1>${state(a)}</h1>${btn('定位本团', 'entity', 'us')}</div>
-    <p>点城镇查看行情，点旗帜追踪或护送。每四刻结算薪饷。</p>
+    <p>点城镇看行情，点旗帜追踪或护送，点路上圆点查货流和驻守。</p>
     <div class="grid">${['trade', 'patrol', 'work', 'rest'].map((m) => btn(modes[m], 'mode', m, a.mode === m ? 'active' : '')).join('')}</div>
     <h3>途中遭遇</h3><div class="chips">${Object.keys(stances)
       .map((s) => btn(stances[s], 'stance', s, a.stance === s ? 'active' : ''))
@@ -154,7 +212,7 @@ function market(a) {
   const m = w.markets[selected],
     at = a.pos === selected
   const title = `<div class="sub"><h1>${points[selected].name}</h1>${at ? '<strong>本团在此</strong>' : btn('前往这里', 'go', selected, 'gold')}</div>`
-  if (!m) return title + `<p>这里是道路上的一个路点。可以在此等候，或追踪经过的旗帜。</p>${nearby(a)}`
+  if (!m) return title + watchPanel(a, selected) + nearby(a)
   return (
     title +
     `<p>现钱 ${m.cash} G · ${at ? '每次手动交易花一刻，替换原命令。' : '需到场才能交易。可指定一种货物送来。'}</p>
@@ -221,7 +279,7 @@ function actors(a) {
       )
       .join('') +
     `<div class="card"><h2>${b.name}</h2><p>${state(b)} · 载货 ${load(b)}/${b.capacity} · 斥候 ${stats(b).scouts}</p>
-    ${shipment(b)}
+    ${forces(b)}${shipment(b)}
     ${b.kind === 'raider' ? `<p>若以当前状态接战 · ${forecast(a, b)}</p>` : ''}
     ${b.id === 'us' ? btn('指挥本团', 'tab', 'plan') : btn('追至接触', 'hunt', b.id, 'gold')} ${b.kind === 'merchant' ? btn('随队护商', 'escort', b.id) + '<p>追上后随车先迎战。载货同行每步 2 G。休整、避开、失守或商队付不起时不领。</p>' : ''}</div>`
   )
