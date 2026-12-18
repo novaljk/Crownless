@@ -1,30 +1,169 @@
 import { rally } from './rally.js'
-import { reinforce } from './reinforcement.js'
-import { flankForce } from './flank.js'
-import { previewBattle } from './company.js'
-const responses = { hold: '全队迎战', safe: '择机截援', split: '派斥候截援' }
+import { reinforce, breakThrough, settleSupport, rememberCut } from './reinforcement.js'
+import { containment } from './contain.js'
+import { previewBattle, fightingLine } from './company.js'
+const responses = {
+  hold: '全队迎战',
+  safe: '择机截援',
+  turn: '同伤转胜',
+  split: '派斥候截援',
+  guard: '派卫士截援',
+}
 function safeWin(plan) {
   return plan.outcome === 'win' && !plan.injury && !plan.opening?.injury
 }
-// A detached scout draws the support away. It cannot also scout the withdrawal,
-// lead a skirmish, earn main-line experience or enable a skill this encounter.
-function jointPlan(a, lead, ally, pos) {
-  const combined = reinforce(lead, ally)
+
+// Decide who can actually hold the rear of the column. A tie leaves the
+// more experienced soldier in the main line. Don't move unpaid reserves up.
+function detachment(a, lead, combined, pos, role) {
+  const line = fightingLine(a)
+  if (line.length < 3) return null
+  const support = combined.units.slice(combined.supportStart)
+  let best
+  for (const u of line) {
+    if (u.role !== role) continue
+    const test = containment(u, support, pos)
+    if (
+      !best ||
+      test.blocked > best.test.blocked ||
+      (test.blocked === best.test.blocked && u.xp <= best.u.xp)
+    )
+      best = { test, u }
+  }
+  if (!best) return null
+  const { u, test } = best
+  const front = {
+    ...a,
+    units: line.filter((unit) => unit !== u),
+    rearWounded: a.units.filter((unit) => unit.wounded).length,
+  }
+  const enemy = breakThrough(lead, combined, test.blocked)
+  const plan = previewBattle(front, enemy, a.stance, pos)
+  return { role, index: a.units.indexOf(u), test, plan, front, enemy }
+}
+function jointPlan(a, lead, ally, pos, counter = true) {
+  const combined = reinforce(lead, ally, counter ? pos : null, a.id)
   if (!combined) return null
-  const detachment = flankForce(a, 'scout')
   const hold = previewBattle(a, combined, a.stance, pos)
-  const split = detachment && previewBattle(detachment, lead, a.stance, pos)
-  const cut =
-    !!split && (a.response === 'split' || (a.response === 'safe' && !safeWin(hold) && safeWin(split)))
+  const options = ['scout', 'guard']
+    .map((role) => detachment(a, lead, combined, pos, role))
+    .filter(Boolean)
+  const order = a.response ?? 'hold'
+  let chosen = options.find(
+    (o) => (order === 'split' && o.role === 'scout') || (order === 'guard' && o.role === 'guard'),
+  )
+  if ((order === 'safe' || order === 'turn') && !safeWin(hold)) {
+    const injuries = (p) => [p.injury, p.opening?.injury ?? 0].filter(Boolean).sort((a, b) => b - a)
+    const limit = injuries(hold)
+    function allowed({ plan, test }) {
+      if (!test.blocked || plan.outcome !== 'win') return false
+      if (safeWin(plan)) return true
+      return (
+        order === 'turn' &&
+        hold.outcome === 'loss' &&
+        injuries(plan).every((days, i) => days <= (limit[i] ?? 0))
+      )
+    }
+    chosen = options
+      .filter(allowed)
+      .sort(
+        (x, y) =>
+          Number(safeWin(y.plan)) - Number(safeWin(x.plan)) ||
+          Number(!!x.plan.tactic) - Number(!!y.plan.tactic) ||
+          y.test.blocked - x.test.blocked,
+      )[0]
+  }
+  const front = chosen?.front ?? a,
+    enemy = chosen?.enemy ?? combined
+  const untrained = front.mastery?.drill
+    ? projection(
+        previewBattle({ ...front, mastery: { ...front.mastery, drill: 0 } }, enemy, a.stance, pos),
+      )
+    : null
   return {
     hold,
-    split,
-    cut,
+    options,
+    chosen,
     combined,
-    detachment,
-    front: cut ? detachment : a,
-    enemy: cut ? lead : combined,
+    cut: !!chosen,
+    front,
+    enemy,
+    untrained,
+    plan: chosen?.plan ?? hold,
   }
+}
+function projection({ strength, enemy, outcome, injury, opening, stance, skill, tactic }) {
+  return {
+    strength,
+    enemy,
+    outcome,
+    injury,
+    stance,
+    skill: skill ?? null,
+    tactic: tactic ?? null,
+    opening: { injury: opening?.injury ?? 0 },
+  }
+}
+// Only retain serializable facts. Later changes to a member's experience,
+// equipment or the enemy's memory cannot rewrite this battle's comparison.
+function settleJoint(w, a, b, ally, joint, pos, trace, winner, lonePower) {
+  const { combined, front, enemy, chosen, options, hold } = joint
+  const count = combined.supportIndices.length
+  const blocked = chosen?.test.blocked ?? 0
+  const guided = !!combined.guided
+  const h = {
+    id: ally.id,
+    name: ally.name,
+    count,
+    cut: !!chosen,
+    blocked,
+    guided,
+    order: a.response ?? 'hold',
+    alone: lonePower,
+  }
+  let report = guided ? `${ally.name}记得上次受阻，改派斥候带路。` : ''
+  if (chosen) {
+    a.cash = front.cash
+    if (joint.plan.tactic) a.kit = front.kit
+    const u = a.units[chosen.index]
+    h.role = chosen.role
+    h.index = chosen.index
+    if (blocked) {
+      rememberCut(ally, pos, a.id)
+      u.blocked = (u.blocked ?? 0) + blocked
+    }
+    report += `第 ${chosen.index + 1} 位${u.name}截援，挡住${ally.name} ${blocked}/${count} 人。`
+  }
+  if (enemy !== b) {
+    settleSupport(b, ally, enemy)
+    report += `${ally.name}有 ${count - blocked} 人加入${b.name}主阵。`
+  }
+  w.totals.jointFights++
+  if (trace) {
+    const t = w.totals
+    t.playerJoint = (t.playerJoint ?? 0) + 1
+    if (chosen) t.playerCuts = (t.playerCuts ?? 0) + 1
+    if (blocked) t.playerBlocked = (t.playerBlocked ?? 0) + blocked
+    if (guided) t.guided = (t.guided ?? 0) + 1
+    h.hold = projection(hold)
+    h.assembly = b.pos
+    h.untrained = joint.untrained
+    h.options = options.map(({ role, index, plan, test }) => ({
+      role,
+      index,
+      plan: projection(plan),
+      test,
+    }))
+    h.column = combined.supportIndices.map((i) => ally.units[i].role)
+    trace.record.support = h
+    if (chosen) trace.record.us.ranks[chosen.index].cut = true
+    if (enemy !== b)
+      for (const u of trace.record.them.ranks.slice(enemy.supportStart)) u.support = ally.name
+  }
+  // With no fighters through, only the diversion delays the other band.
+  ally.busy = true
+  ally.cooldown = blocked === count ? 2 : winner === a.id ? 8 : 3
+  return report
 }
 function meetingPlan(w, waiting) {
   if (w.rally === false) return null
@@ -40,4 +179,4 @@ function contactAlly(joint, pairs) {
   if (![lead, ally].every((b) => pairs.some(([a, r]) => a === target && r === b))) return null
   return (a, b) => (a === target && b === lead && !ally.cooldown && !ally.breakaway ? ally : null)
 }
-export { responses, jointPlan, meetingPlan, contactAlly }
+export { settleJoint, responses, jointPlan, meetingPlan, contactAlly }

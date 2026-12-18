@@ -1,3 +1,5 @@
+import { jointReports } from './combat-log.js'
+import { terrainAt, terrainNames } from './terrain.js'
 import { points, towns } from './map.js'
 import { goods } from './market.js'
 
@@ -67,6 +69,19 @@ function result(r) {
   if (r.escapes) parts.push('脱离 ' + r.escapes + ' 次')
   if (r.joint)
     parts.push('遭合击 ' + r.joint + ' 次，截援 ' + r.cuts + ' 次，合计胜 ' + r.jointWins + ' 场')
+  if (r.attempted)
+    parts.push(
+      '斥候出动 ' +
+        (r.scoutCuts ?? 0) +
+        ' 次，卫士 ' +
+        (r.guardCuts ?? 0) +
+        ' 次，拦下 ' +
+        r.blocked +
+        '/' +
+        r.attempted +
+        ' 名援兵',
+    )
+  if (r.guided) parts.push('敌方斥候带路 ' + r.guided + ' 次')
   if (r.duels)
     parts.push(
       '前哨 ' +
@@ -101,7 +116,37 @@ function history(r) {
     }`
 }
 
-export function automationView(w) {
+function highlights(w, current, btn) {
+  if (!btn || !current?.joint) return ''
+  return jointReports(w)
+    .filter((r) => r.tick > current.start)
+    .map((r) => {
+      const h = r.support
+      const response = h.cut
+        ? (h.role === 'guard' ? '卫士' : '斥候') + '拦' + (h.blocked ?? h.count) + '/' + h.count
+        : '全队'
+      const drill = r.us.drill ? ' · 合练 +' + r.us.drill : ''
+      const before = h.untrained
+      const lesson =
+        before && r.plan.outcome === 'win'
+          ? before.outcome !== 'win'
+            ? '助胜'
+            : before.injury && !r.plan.injury
+              ? '免伤'
+              : ''
+          : ''
+      const result = { win: '胜', loss: '败', escape: '脱离' }[r.plan.outcome]
+      const terrain = terrainNames[terrainAt(r.pos)]
+      return btn(
+        `第 ${r.tick} 刻 · ${terrain} ${response}${drill}${lesson} · ${result} ›`,
+        'detail',
+        r.tick,
+        'wide joint-history',
+      )
+    })
+    .join('')
+}
+export function automationView(w, btn) {
   const a = actor(w, 'us')
   if (!a) return ''
   const { current, previous } = w.automation ?? {}
@@ -115,6 +160,7 @@ export function automationView(w) {
   if (!current && !previous) return head
   return (
     head +
+    highlights(w, current, btn) +
     (current?.streak >= 3 && current.mode === 'patrol'
       ? `<div class="bad">已连续脱离 ${current.streak} 次，主阵没有实战。可在战阵比较强攻的伤势，或合练提升战力。</div>`
       : '') +

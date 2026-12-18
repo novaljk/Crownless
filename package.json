@@ -18,6 +18,7 @@
     "bounty": "node bounty-study.js",
     "relief": "node relief-study.js",
     "rally": "node rally-study.js",
+    "containment": "node containment-study.js",
     "formations": "node formation-study.js",
     "combat": "node combat-study.js",
     "needs": "node need-study.js",

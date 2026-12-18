@@ -245,6 +245,66 @@
   font-size: 13px;
   padding: 5px 1px;
 }
+.joint-pick {
+  display: inline-block;
+}
+.drill-offer {
+  background: #223d39 !important;
+}
+.joint-history {
+  font-size: 13px;
+  color: var(--gold);
+}
+.cut-switches {
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+.cut-switches button {
+  flex: 1 0 42%;
+}
+.cut-orders {
+  background: #132323;
+  border: 1px solid #405950;
+  padding: 10px;
+  border-radius: 7px;
+  font-size: 14px;
+  margin: 8px 0;
+}
+.cut-orders > div {
+  padding: 7px;
+  border-left: 3px solid #43655d;
+  margin: 5px 0;
+  line-height: 1.55;
+}
+.cut-orders .picked {
+  background: #254642;
+  border-left-color: #dfbe75;
+}
+.cut-orders summary {
+  color: var(--gold);
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #fight .column-through {
+    animation: join-line 0.9s ease-out both;
+  }
+  #fight .column-stopped {
+    animation: block-line 0.9s ease-out both;
+  }
+  @keyframes join-line {
+    from {
+      transform: translateX(53px);
+    }
+  }
+  @keyframes block-line {
+    from {
+      transform: translateX(14px);
+    }
+    65% {
+      transform: translateX(-6px);
+    }
+  }
+}
 .support-scene {
   display: block;
   width: 100%;

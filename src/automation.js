@@ -136,6 +136,14 @@ export function finishAutomation(w, a) {
     if (r.support) {
       run.joint = (run.joint ?? 0) + 1
       run.cuts = (run.cuts ?? 0) + Number(r.support.cut)
+      if (r.support.blocked != null) {
+        run.blocked = (run.blocked ?? 0) + r.support.blocked
+        run.guided = (run.guided ?? 0) + Number(r.support.guided)
+        if (r.support.cut) {
+          run.attempted = (run.attempted ?? 0) + r.support.count
+          run[r.support.role + 'Cuts'] = (run[r.support.role + 'Cuts'] ?? 0) + 1
+        }
+      }
       run.jointWins = (run.jointWins ?? 0) + Number(r.plan.outcome === 'win')
     }
     if (r.plan.outcome === 'escape') {

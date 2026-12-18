@@ -133,6 +133,8 @@ export function absenceView(data, w) {
   if (delta('escapes')) result.push('脱离 ' + delta('escapes') + ' 次')
   if (delta('playerJoint'))
     result.push('遭合击 ' + delta('playerJoint') + ' 次，截援 ' + delta('playerCuts') + ' 次')
+  if (delta('playerBlocked')) result.push('拦下援兵 ' + delta('playerBlocked') + ' 人次')
+  if (delta('guided')) result.push('敌方斥候带路 ' + delta('guided') + ' 次')
   if (delta('duels'))
     lines.push(
       '前哨 ' +

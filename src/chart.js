@@ -80,7 +80,7 @@ export function render(w, focus, actorId, view) {
   }
   if (view.joint) {
     const { x, y } = points[view.joint.to]
-    chart += `<g pointer-events="none" transform="translate(${x} ${y})" data-rally="${view.joint.to}"><title>可能合击 · ${points[view.joint.to].name}</title><path d="M-36 -10L-21 0 -36 10M36 -10L21 0 36 10" stroke="#fff3ce" stroke-width="11" fill="none"/><path d="M-36 -10L-21 0 -36 10M36 -10L21 0 36 10" stroke="#9f2d1f" stroke-width="6" fill="none"/></g>`
+    chart += `<g pointer-events="none" transform="translate(${x} ${y})" data-rally="${view.joint.to}"><title>敌军集结点 · ${points[view.joint.to].name}</title><path d="M-36 -10L-21 0 -36 10M36 -10L21 0 36 10" stroke="#fff3ce" stroke-width="11" fill="none"/><path d="M-36 -10L-21 0 -36 10M36 -10L21 0 36 10" stroke="#9f2d1f" stroke-width="6" fill="none"/></g>`
   }
   if (view.intercept && points[view.intercept]) {
     const { x, y } = points[view.intercept]

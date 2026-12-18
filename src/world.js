@@ -1,5 +1,4 @@
-import { responses, jointPlan, meetingPlan, contactAlly } from './joint.js'
-import { settleSupport } from './reinforcement.js'
+import { responses, settleJoint, jointPlan, meetingPlan, contactAlly } from './joint.js'
 import { orderFormation, creditTerrain } from './formations.js'
 import { setSkill } from './combat-skill.js'
 import { beginFight, endFight } from './combat-log.js'
@@ -570,7 +569,7 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally) {
   const pos = fieldPoint(a.pos, b.pos)
   const day = Math.ceil(w.tick / 4)
   const lonePower = ally && stats(b).power
-  const joint = ally && jointPlan(a, b, ally, pos)
+  const joint = ally && jointPlan(a, b, ally, pos, w.counter)
   const enemy = joint?.enemy ?? b
   const front = joint?.front ?? a
   const trace =
@@ -578,50 +577,7 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally) {
   const interception = flank && flankBattle(a, b, a.stance, pos, day)
   const result = interception || battle(front, enemy, a.stance, pos, day)
   const { winner } = result
-  let assembly = ''
-  if (joint) {
-    w.totals.jointFights++
-    const count = joint.combined.supportIndices.length
-    const support = {
-      id: ally.id,
-      name: ally.name,
-      count,
-      cut: joint.cut,
-      order: a.response ?? 'hold',
-      alone: lonePower,
-    }
-    if (joint.cut) {
-      a.cash = front.cash
-      if (result.tactic) a.kit = front.kit
-      const scout = a.units.findIndex(
-        (u) => u.role === 'scout' && !u.wounded && !front.units.includes(u),
-      )
-      support.scout = scout
-      assembly = `第 ${scout + 1} 位斥候截住${ally.name}的 ${count} 名援兵，余部迎战${b.name}。`
-    } else {
-      settleSupport(b, ally, enemy)
-      assembly = `${ally.name}派出 ${count} 人，与${b.name}合击。`
-    }
-    if (trace) {
-      w.totals.playerJoint = (w.totals.playerJoint ?? 0) + 1
-      if (joint.cut) w.totals.playerCuts = (w.totals.playerCuts ?? 0) + 1
-      const alternative = joint.cut ? joint.hold : joint.split
-      support.alternative = alternative && {
-        strength: alternative.strength,
-        enemy: alternative.enemy,
-        outcome: alternative.outcome,
-        injury: alternative.injury,
-        opening: { injury: alternative.opening?.injury ?? 0 },
-      }
-      trace.record.support = support
-      if (joint.cut) trace.record.us.ranks[support.scout].cut = true
-      if (!joint.cut)
-        for (const u of trace.record.them.ranks.slice(enemy.supportStart)) u.support = ally.name
-    }
-    // As in a solo encounter, evasion still leaves the lead free to hit an exposed cart.
-    ally.busy = true
-    ally.cooldown = joint.cut ? 2 : winner === a.id ? 8 : 3
-  }
+  const assembly = joint ? settleJoint(w, a, b, ally, joint, pos, trace, winner, lonePower) : ''
   if (interception) {
     w.totals.flanks++
     if (winner === a.id) w.totals.flankWins++

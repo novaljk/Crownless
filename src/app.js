@@ -1,3 +1,4 @@
+import { reportAt } from './combat-log.js'
 import { formations } from './formations.js'
 import { terrainNames } from './terrain.js'
 import { formationPanel } from './formation-view.js'
@@ -452,14 +453,14 @@ function team(a) {
     <div class="sub"><h3>自动调动后备</h3>${btn(a.reserveDuty ? '已开启' : '已关闭', 'reserveDuty', '', a.reserveDuty ? 'active' : '')}</div>
     <p>五人起不足三日薪，空载回城逐人转后备。钱够付归队费和十日新薪时再召回。留城谋生不自动召回。</p>
     ${reserves.length ? `<p>后备不领薪，保留经验。${a.reserveDuty ? '下次自动召回需 ' + autoRecallCost(a) + ' G。' : ''}</p>` : ''}
-    ${reserves.map((u, i) => `<div class="row"><span>${u.name} · 参战 ${u.xp} 次</span>${btn('6 G 归队', 'recall', i, '', !at || a.cash < 6)}</div>`).join('')}
+    ${reserves.map((u, i) => `<div class="row"><span>${u.name} · 参战 ${u.xp} 次${u.blocked ? ' · 拦下 ' + u.blocked + ' 人' : ''}</span>${btn('6 G 归队', 'recall', i, '', !at || a.cash < 6)}</div>`).join('')}
   </div>
   <table><tr><th>成员</th><th>参战</th><th>状态</th><th>调动</th></tr>${a.units
     .map((u, i) => {
       const disabled =
         !at || !!u.wounded || u.role === 'leader' || load(a) > a.capacity - roles[u.role].capacity
       const condition = u.wounded ? '伤休 ' + u.wounded + ' 日' : line.includes(u) ? '就绪' : '停战'
-      return `<tr><td>${u.name}</td><td>${u.xp}${u.training ? ' · 操练+' + u.training : ''}</td><td class="${line.includes(u) ? 'good' : 'bad'}">${condition}</td><td>${i ? btn('休役', 'standDown', i, '', disabled || s.wage <= 3 || s.wounded >= s.wage - 1) + ' ' + btn('遣散', 'dismiss', i, '', disabled) : ''}</td></tr>`
+      return `<tr><td>${u.name}${u.blocked ? '<br><small>拦下 ' + u.blocked + ' 人</small>' : ''}</td><td>${u.xp}${u.training ? ' · 操练+' + u.training : ''}</td><td class="${line.includes(u) ? 'good' : 'bad'}">${condition}</td><td>${i ? btn('休役', 'standDown', i, '', disabled || s.wage <= 3 || s.wounded >= s.wage - 1) + ' ' + btn('遣散', 'dismiss', i, '', disabled) : ''}</td></tr>`
     })
     .join('')}</table>
   <p>城内可休役，至少保留三人。参战 3、10、25 次各加 1 战力，整日休整可多恢复一天伤势。</p>
@@ -634,7 +635,7 @@ function draw() {
             ' ' +
             btn('停止任务', 'mode', 'rest') +
             '</div></div>'
-          : '') + automationView(w)
+          : '') + automationView(w, btn)
       : ''
   if (on?.mode === 'patrol' && on.streak >= 3)
     el('automation').innerHTML += btn('查看战阵合练', 'tab', 'mastery')
@@ -657,10 +658,13 @@ function draw() {
   if (view.joint)
     el('report').innerHTML +=
       '<div class="sub"><strong class="bad">' +
-      '可能合击 · ' +
+      '可能合击 · 敌军集结点 ' +
       points[view.joint.to].name +
       '<br>' +
       formationComparison(view.joint) +
+      (view.joint.drill && !view.joint.drill.reason
+        ? '<br>合练可无伤胜 · ' + view.joint.drill.response
+        : '') +
       '</strong>' +
       btn('调整截援', 'tab', 'combat') +
       '</div>'
@@ -922,10 +926,7 @@ function start() {
         showBattle(null)
         break
       case 'replay':
-        showBattle(
-          w.battles?.find((r) => r.tick === Number(id)),
-          true,
-        )
+        showBattle(reportAt(w, Number(id)), true)
         break
       case 'openPlan':
         tab = 'plan'

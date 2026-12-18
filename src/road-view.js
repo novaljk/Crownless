@@ -1,8 +1,9 @@
-import { responses } from './joint.js'
+import { mastery } from './mastery.js'
+import { responses, jointPlan } from './joint.js'
 import { openingLabel, formationPanel } from './formation-view.js'
 import { plunderPlan } from './plunder.js'
 import { cargoList } from './spoils.js'
-import { stats, previewBattle } from './company.js'
+import { roles, stats, previewBattle } from './company.js'
 import { points, isWild, route } from './map.js'
 import { forecastPoint } from './routing.js'
 import { terrainAt, terrainNames } from './terrain.js'
@@ -52,8 +53,32 @@ function prediction(a, b, pos) {
   )
 }
 
+function drillOffer(w, a, j) {
+  const option = mastery(w, a).options.find((o) => o.id === 'drill')
+  if (option.rank === option.max) return
+  const upgraded = {
+    ...a,
+    cash: a.cash - option.price,
+    mastery: { ...a.mastery, drill: option.rank + 1 },
+  }
+  const next = jointPlan(upgraded, j.lead, j.ally, j.to, w.counter)
+  const improving = ({ outcome, injury, opening }) => outcome === 'win' && !injury && !opening?.injury
+  if (!improving(next.plan) || improving(j.plan)) return
+  const response = next.chosen ? roles[next.chosen.role].name + '截援' : '全队'
+  return { ...option, response, plan: next.plan }
+}
+function drillInfo(j, btn) {
+  const d = j.drill
+  if (!d) return ''
+  const name = { win: '有伤胜', loss: '败', escape: '脱离' }[j.plan.outcome]
+  return `<div class="drill-offer"><strong>合练升一级 · ${d.response}</strong><br>
+ ${stances[j.plan.stance]} ${name} ${j.plan.strength}∶${j.plan.enemy} → ${stances[d.plan.stance]} 无伤胜 ${d.plan.strength}∶${d.plan.enemy}
+ ${btn(`合练 · ${d.need} 点与 ${d.price} G${d.reason ? ' · ' + d.reason : ''}`, 'mastery', 'drill', 'wide gold', !!d.reason)}
+ <small>按当前方案试算，购买后保留命令。</small></div>`
+}
 function travelView(w, a, preview) {
   const sight = lookout(w, a)
+  if (sight.joint) sight.joint.drill = drillOffer(w, a, sight.joint)
   const to = preview ?? a.goal ?? a.freight?.to
   const manual = !!preview
   const active = manual || hasRouteChoice(a)
@@ -88,23 +113,53 @@ function warning(a, b, path, btn, manual) {
 export function formationComparison(j) {
   const result = (plan) =>
     `${plan.strength}∶${plan.enemy} ${{ win: '胜', loss: '败', escape: '脱离' }[plan.outcome]}${plan.injury || plan.opening?.injury ? ' · 有伤' : ''}`
-  return `${j.cut ? '' : '▶ '}全队 ${result(j.hold)}　${j.cut ? '▶ ' : ''}截援 ${j.split ? result(j.split) : '无可派斥候'}`
+  if (!j.options)
+    return `${j.cut ? '' : '▶ '}全队 ${result(j.hold)}　${j.cut ? '▶ ' : ''}截援 ${j.split ? result(j.split) : '无可派斥候'}`
+  const role = j.chosen?.role ?? j.role
+  return [
+    `${!role ? '▶ ' : ''}全队 ${result(j.hold)}`,
+    ...j.options.map(
+      (o) =>
+        `${role === o.role ? '▶ ' : ''}${roles[o.role].name}拦${o.test.blocked}人 ${result(o.plan)}`,
+    ),
+  ]
+    .map((x) => `<span class="joint-pick">${x}</span>`)
+    .join('　')
 }
 function responsePanel(a, btn, joint) {
   const order = a.response ?? 'hold'
   const switches = Object.entries(responses)
     .map(([k, v]) => btn(v, 'response', k, k === order ? 'active' : ''))
     .join('')
-  const policy =
-    '两匪见到至少四人可战、单独难敌的队伍，可能会合。截援派一名实战最少的斥候牵制援兵，主阵少一人，他不获实战。择机只在全队无法无伤取胜、分兵可无伤胜时截援。'
+  const instructions =
+    '四人可战时留意敌军合击。窄道卫士封路，平野林泽斥候牵制。派出者离开主阵，无实战经验。择机只为无伤胜分兵。同伤转胜还允许在全队会败、伤员人数与各自伤期不增加时分兵取胜。指定兵种即使拦不住也会出动。'
   let text = ''
   if (joint) {
-    const { lead, ally, to, combined, cut, detachment } = joint
-    text = `<div class="warning"><strong>${points[to].name} · 可能合击</strong><span>${lead.name}主攻，${ally.name}可增援 ${combined.supportIndices.length} 人。要两队都接触才合击。若抢先截住一队，可拆散敌阵。预估不含额外赏金。</span>
- <span>${!cut ? '▶ ' : ''}全队 · ${forecast(a, combined, to)}</span>
- <span>${cut ? '▶ ' : ''}截援 · ${detachment ? forecast(detachment, lead, to) : '需至少三人可战且有斥候，本次全队迎战'}</span></div>`
+    const { lead, ally, to, combined, chosen, options } = joint
+    const column = combined.units
+      .slice(combined.supportStart)
+      .map((u) => u.name)
+      .join('、')
+    const selected = chosen
+      ? `派第 ${chosen.index + 1} 位${roles[chosen.role].name}`
+      : order === 'safe'
+        ? safeReason(joint)
+        : order === 'turn'
+          ? '没有更合算的胜法，保留全队'
+          : order === 'hold'
+            ? '保留全队'
+            : '无人可派，保留全队'
+    text = `<div class="cut-orders"><strong>敌军集结点 · ${points[to].name}</strong>
+    <p>${lead.name}主攻。${ally.name}派${column}增援。${combined.guided ? '敌军记得曾在这种地形受阻，改由老斥候带路。' : ''}须两队都接触才合击。迎面交错优先记本团所在的野外路点，战场地形变化会影响拦截。预估不含赏金。</p>
+    <div class="${chosen ? '' : 'picked'}"><b>全队</b> · ${forecast(a, combined, to)}</div>
+    ${options.map((o) => `<div class="${o === chosen ? 'picked' : ''}"><b>第 ${o.index + 1} 位${roles[o.role].name} · 拦下 ${o.test.blocked}/${combined.supportIndices.length}</b><br>${forecast(o.front, o.enemy, to)}<br><small>分兵后斥候数 · 我 ${stats(o.front).scouts} / 敌 ${stats(o.enemy).scouts}</small><details><summary>截援 ${o.test.score} · 全拦需 ${o.test.opposition}</summary>${o.test.reason}</details></div>`).join('')}
+    <strong>当前 · ${selected}</strong>${drillInfo(joint, btn)}</div>`
   }
-  return `<h3>应对合击 · ${responses[order]}</h3>${text}<div class="chips">${switches}</div><p>${policy}</p>`
+  return `<h3>应对合击 · ${responses[order]}</h3>${text}<div class="chips cut-switches">${switches}</div><p>${instructions}</p>`
+}
+function safeReason(j) {
+  if (j.hold.outcome === 'win' && !j.hold.injury && !j.hold.opening?.injury) return '全队已能无伤胜'
+  return '分兵也不能无伤胜，保留全队'
 }
 function roadPanel(a, view, btn) {
   const { to, leg, enemies, active, manual } = view

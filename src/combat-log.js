@@ -110,6 +110,18 @@ function endFight(w, event, a, b, summary) {
   settleArmy(r.them, b)
   w.battles ??= []
   w.battles.unshift(r)
-  if (w.battles.length > 12) w.battles.pop()
+  if (w.battles.length > 12) {
+    const past = w.battles.pop()
+    if (past.support) w.pastJoint = [past, ...(w.pastJoint ?? [])].slice(0, 2)
+  }
+  // Keep only the two newest joint fights across both lists. Never
+  // duplicate a report in the save, even across an offline catch-up.
+  if (w.pastJoint?.length) w.pastJoint = jointReports(w).filter((f) => !w.battles.includes(f))
+}
+export function jointReports(w) {
+  return [...(w.battles ?? []).filter((r) => r.support), ...(w.pastJoint ?? [])].slice(0, 2)
+}
+export function reportAt(w, tick) {
+  return w.battles?.find((r) => r.tick === tick) ?? w.pastJoint?.find((r) => r.tick === tick)
 }
 export { beginFight, endFight }

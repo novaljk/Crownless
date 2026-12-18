@@ -46,9 +46,9 @@ function lookout(w, a, project = true) {
       enemies.includes(forecast.ally)
     ) {
       const { lead, ally, to } = forecast
-      const plan = jointPlan(target, lead, ally, to)
+      const plan = jointPlan(target, lead, ally, to, w.counter)
       joint = { ...forecast, ...plan }
-      const choice = plan.cut ? plan.split : plan.hold
+      const choice = plan.plan
       if (choice.outcome === 'loss') losses.add(to)
       if (!onlyCostly || choice.outcome === 'loss' || choice.injury || choice.opening?.injury) {
         hazards.add(to)
