@@ -3,7 +3,7 @@ import { goods, quote, trade } from './market.js'
 import { delayEstimate, lookout } from './march.js'
 import { previewBattle } from './company.js'
 import { hazardsFor } from './routing.js'
-import { acceptShipment } from './depot.js'
+import { acceptShipment, available, ownerId } from './depot.js'
 
 const locations = Object.keys(towns)
 const kinds = Object.keys(goods)
@@ -28,10 +28,73 @@ export function requests(w) {
   return out.sort((a, b) => b.urgency - a.urgency || b.gap - a.gap)
 }
 
+function depotBids(w, a, job, loaded) {
+  if (!w.rivals && !w.depots) return null
+  if (a.kind !== 'merchant' && a.kind !== 'player') return null
+  // Public resupply jobs must reach the market. Only discretionary shipments
+  // compete for warehouse bids. A standing order cannot pay its own owner.
+  if (a.errand || (job && job !== a.freight && !job.privateSale)) return null
+  const table = {}
+  const add = (to, d) => {
+    const q = available(d)
+    if (!q || ownerId(d) === a.id) return
+    if (loaded && a.freight?.good === d.good && d.bid <= (a.freight.unitCost ?? 0)) return
+    const book = (table[to] ??= {})
+    const slots = (book[d.good] ??= [])
+    for (let i = 0; i < q; i++) slots.push(d)
+  }
+  if (a.kind === 'merchant') for (const [to, d] of Object.entries(w.depots ?? {})) add(to, d)
+  for (const d of Object.values(w.rivals ?? {})) add(d.to, d)
+  for (const book of Object.values(table))
+    for (const slots of Object.values(book)) {
+      slots.sort(
+        (x, y) =>
+          y.bid - x.bid ||
+          (x.lastReceipt ?? -1) - (y.lastReceipt ?? -1) ||
+          (ownerId(x) < ownerId(y) ? -1 : ownerId(x) > ownerId(y) ? 1 : 0),
+      )
+    }
+  return table
+}
+
+function orderReduced(w, f) {
+  if (!f.depot) return false
+  const orders = f.allocations ?? { us: 1 }
+  return Object.entries(orders).some(([id, n]) => {
+    const d = id === 'us' ? w.depots?.[f.to] : w.rivals?.[id]
+    return (
+      !d ||
+      (d.to && d.to !== f.to) ||
+      d.good !== f.good ||
+      d.bid < (f.bids?.[id] ?? f.bid) ||
+      available(d) < n
+    )
+  })
+}
+
+function rememberBuyers(w, a, deal) {
+  const f = a.freight
+  if (f.to !== deal.to) f.to = deal.to
+  if (!deal.depot) {
+    delete f.depot
+    delete f.bid
+    delete f.allocations
+    delete f.bids
+    return
+  }
+  f.depot = true
+  f.allocations = deal.allocations
+  f.bids = {}
+  for (const id of Object.keys(f.allocations))
+    f.bids[id] = (id === 'us' ? w.depots[f.to] : w.rivals[id]).bid
+  f.bid = Object.values(f.bids)[0]
+}
+
 // Quote marginal units on scratch stock. No income until an actual buyer accepts.
 function offer(w, a, job, project = true) {
   const extra = delayEstimate(w, a, project)
   const loaded = sum(a.cargo) > 0
+  const books = depotBids(w, a, job, loaded)
   // Estimate only what can be seen at the loading town. Recheck upon arrival.
   const threats =
     !loaded && a.secure === 'risk'
@@ -50,15 +113,8 @@ function offer(w, a, job, project = true) {
       for (const to of job?.to ? [job.to] : locations) {
         if (!loaded && to === from) continue
         const buyer = w.markets[to]
-        const site = a.kind === 'merchant' && w.depots?.[to]
-        const depot =
-          site?.good === good &&
-          site.bid > (loaded && a.freight?.good === good ? (a.freight.unitCost ?? 0) : 0)
-            ? site
-            : null
-        const volume = depot
-          ? Math.min(depot.capacity - depot.cargo[good], Math.floor(depot.cash / depot.bid))
-          : 0
+        const slots = books?.[to]?.[good]
+        const volume = slots?.length ?? 0
         const gap = Math.max(0, buyer.target[good] - buyer.stock[good])
         const n = Math.min(gap + volume, available)
         if (n <= 0) continue
@@ -74,13 +130,14 @@ function offer(w, a, job, project = true) {
         const length =
           distance[a.pos][from] + distance[from][to] + (loaded ? 1 : 2) + allowance + packing
         let depotCount = 0,
+          privateRevenue = 0,
           cost = 0,
           revenue = 0
         for (let i = 0; i < n; i++) {
           const ask = loaded
             ? 0
             : quote({ target: seller.target, stock: { [good]: seller.stock[good] - i } }, good).buy
-          // Both buyers are in the same town. The public bid falls after
+          // All buyers are in the same town. The public bid falls after
           // each unit. Ties go to the market, and neither buyer may overdraw.
           const publicCount = i - depotCount
           const publicBid =
@@ -88,17 +145,25 @@ function offer(w, a, job, project = true) {
               ? quote({ target: buyer.target, stock: { [good]: buyer.stock[good] + publicCount } }, good)
                   .sell
               : 0
-          const publicSpent = revenue - depotCount * (depot?.bid ?? 0)
+          const publicSpent = revenue - privateRevenue
           const local = publicSpent + publicBid <= buyer.cash ? publicBid : 0
-          const useDepot = depotCount < volume && depot.bid > local
-          const bid = useDepot ? depot.bid : local
+          const useDepot = depotCount < volume && slots[depotCount].bid > local
+          const bid = useDepot ? slots[depotCount].bid : local
           if (bid <= ask || (!loaded && cost + ask + Math.ceil(length / 4) * a.units.length > a.cash))
             break
-          if (useDepot) depotCount++
+          if (useDepot) {
+            depotCount++
+            privateRevenue += bid
+          }
           cost += ask
           revenue += bid
           const score = (revenue - cost) / length
-          if (!best || score > best.score)
+          if (!best || score > best.score) {
+            const allocations = {}
+            for (let j = 0; j < depotCount; j++) {
+              const id = ownerId(slots[j])
+              allocations[id] = (allocations[id] ?? 0) + 1
+            }
             best = {
               from,
               to,
@@ -111,8 +176,9 @@ function offer(w, a, job, project = true) {
               length,
               allowance,
               packing,
-              ...(depotCount ? { depot: true, depotCount } : {}),
+              ...(depotCount ? { depot: true, depotCount, allocations } : {}),
             }
+          }
         }
       }
     }
@@ -128,13 +194,7 @@ export function proposal(w, a, job = null, project = true) {
   if (a.freight && a.cargo[a.freight.good]) {
     // A cut to the advertised bid releases the merchant to compare all
     // buyers. A player cannot lure a full caravan and force a 1 G sale.
-    const d = w.depots?.[a.freight.to]
-    const cut =
-      a.freight.depot &&
-      (d?.good !== a.freight.good ||
-        d.bid < a.freight.bid ||
-        d.cash < d.bid ||
-        d.cargo[d.good] >= d.capacity)
+    const cut = orderReduced(w, a.freight)
     const promised = !cut && offer(w, a, a.freight, project)
     if (promised) return promised
   }
@@ -215,6 +275,28 @@ function finish(w, a, note) {
   }
 }
 
+export function unload(w, a, deal) {
+  const { to: target, good, count } = deal
+  if (!deal.loaded || target !== a.pos) return { moved: 0, delivered: 0 }
+  let moved = 0
+  // The quote above already split this delivery at current marginal prices.
+  // A fixed warehouse bid does not change the market's price schedule.
+  const warehouseUnits = deal.depotCount ?? 0
+  while (moved < count - warehouseUnits && trade(w.markets[target], a, good, 'sell')) moved++
+  let delivered = 0
+  if (warehouseUnits)
+    for (const [id, n] of Object.entries(deal.allocations)) {
+      const d = id === 'us' ? w.depots[target] : w.rivals[id]
+      for (let i = 0; i < n && acceptShipment(d, a, good); i++) {
+        delivered++
+        moved++
+        d.lastReceipt = w.tick
+      }
+    }
+
+  return { moved, delivered }
+}
+
 export function marketTurn(w, a, note, work) {
   if (a.goal && a.goal !== a.pos && !towns[a.pos]) return a.goal
   const job = a.mode === 'supply' ? a.job : a.errand?.phase === 'deliver' ? a.errand : null
@@ -234,33 +316,21 @@ export function marketTurn(w, a, note, work) {
     return work(w, a)
   }
   const { from, to, good, count, loaded } = deal
-  if (
-    loaded &&
-    a.freight?.good === good &&
-    (a.freight.to !== to || !!a.freight.depot !== !!deal.depot)
-  ) {
+  if (loaded && a.freight?.good === good) {
     if (a.freight.to !== to) note(w, `${a.name}原买家不能收货，改送${towns[to].name}。`, a)
-    a.freight.to = to
-    if (deal.depot) a.freight.depot = true
-    else {
-      delete a.freight.depot
-      delete a.freight.bid
-    }
+    rememberBuyers(w, a, deal)
   }
-  if (loaded && deal.depot && a.freight?.good === good) a.freight.bid = w.depots[to].bid
   const target = loaded ? to : from
   if (a.pos !== target) return target
   const start = a.cash
   let moved = 0
-  // The quote above already split this delivery at current marginal prices.
-  // A fixed warehouse bid does not change the market's price schedule.
-  const warehouseUnits = loaded ? (deal.depotCount ?? 0) : 0
-  while (moved < count - warehouseUnits && trade(w.markets[target], a, good, loaded ? 'sell' : 'buy'))
-    moved++
   let delivered = 0
-  while (delivered < warehouseUnits && acceptShipment(w.depots[to], a, good)) {
-    delivered++
-    moved++
+  if (loaded) {
+    const sale = unload(w, a, deal)
+    moved = sale.moved
+    delivered = sale.delivered
+  } else {
+    while (moved < count && trade(w.markets[target], a, good, 'buy')) moved++
   }
   a.busy = true
   if (loaded) {
@@ -271,11 +341,8 @@ export function marketTurn(w, a, note, work) {
     if (a.freight?.good === good && !a.cargo[good]) a.freight = null
   } else {
     a.freight = { from, to, good, loadedAt: w.tick }
-    if (a.kind === 'merchant' && moved) a.freight.unitCost = Math.floor(deal.cost / moved)
-    if (deal.depot) {
-      a.freight.depot = true
-      a.freight.bid = w.depots[to].bid
-    }
+    if (moved) a.freight.unitCost = Math.floor(deal.cost / moved)
+    rememberBuyers(w, a, deal)
     if (deal.packing && moved) a.packing = moved
     if (a.errand?.phase === 'export') a.errand.phase = 'return'
   }

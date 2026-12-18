@@ -1,6 +1,6 @@
-import { goods, trade } from './market.js'
+import { goods } from './market.js'
 import { towns } from './map.js'
-import { proposal } from './freight.js'
+import { proposal, unload } from './freight.js'
 import { transferCargo } from './plunder.js'
 
 export const loaded = (a) => Object.values(a.cargo).some((n) => n > 0)
@@ -78,8 +78,7 @@ export function sellSpoils(w, a, note) {
     return { goal: to }
   }
   const before = a.cash
-  let moved = 0
-  while (moved < count && trade(w.markets[to], a, good, 'sell')) moved++
+  const { moved } = unload(w, a, deal)
   if (!moved) return null
   a.busy = true
   a.unloadedAt = w.tick

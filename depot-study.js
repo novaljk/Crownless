@@ -32,6 +32,7 @@ function inventory(w) {
     add(m.stock, id)
   }
   for (const a of w.actors) add(a.cargo, a.id, a.capacity)
+  for (const d of Object.values(w.rivals ?? {})) add(d.cargo, d.owner, d.capacity)
   for (const [id, d] of Object.entries(w.depots ?? {})) add(d.cargo, id, d.capacity)
   return totals
 }

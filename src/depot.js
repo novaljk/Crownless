@@ -58,6 +58,25 @@ function moveGoods(from, to, good, count) {
   }
 }
 
+export function newDepot(good) {
+  return {
+    good,
+    cargo: { grain: 0, coal: 0, tools: 0, herb: 0 },
+    cash: 0,
+    capacity: 8,
+    bid: 0,
+    floor: 0,
+    keep: 0,
+    collected: 0,
+    bought: 0,
+    spent: 0,
+    sold: 0,
+    earned: 0,
+    fromPlayer: 0,
+    paidPlayer: 0,
+  }
+}
+
 export function executeDepot(w, a, cmd) {
   const issue = depotIssue(w, a, cmd)
   if (issue) return issue
@@ -67,20 +86,7 @@ export function executeDepot(w, a, cmd) {
     a.cash -= opening
     w.markets[to].cash += opening
     w.depots ??= {}
-    w.depots[to] = {
-      good,
-      cargo: { grain: 0, coal: 0, tools: 0, herb: 0 },
-      cash: 0,
-      capacity: 8,
-      bid: 0,
-      floor: 0,
-      keep: 0,
-      collected: 0,
-      bought: 0,
-      spent: 0,
-      sold: 0,
-      earned: 0,
-    }
+    w.depots[to] = newDepot(good)
     return `在${town}开设${goods[good]}仓，支付 ${opening} G。`
   }
   const d = w.depots[to]
@@ -110,7 +116,9 @@ export function executeDepot(w, a, cmd) {
 
 // Called by the freight planner after arrival. It owns the merchant's route.
 export function acceptShipment(d, a, good) {
-  if (!d || a?.kind !== 'merchant' || !validGood(good) || good !== d.good) return false
+  if (!d || !['merchant', 'player'].includes(a?.kind) || !validGood(good) || good !== d.good)
+    return false
+  if ((d.owner ?? 'us') === a.id || (d.to && d.to !== a.pos)) return false
   if (!validPrice(d.bid) || !d.bid || d.cash < d.bid || room(d) < 1 || !(a.cargo[good] >= 1)) {
     return false
   }
@@ -119,34 +127,97 @@ export function acceptShipment(d, a, good) {
   a.cash += d.bid
   d.bought++
   d.spent += d.bid
+  if (a.kind === 'player') {
+    d.fromPlayer = (d.fromPlayer ?? 0) + 1
+    d.paidPlayer = (d.paidPlayer ?? 0) + d.bid
+  }
   return true
 }
 
-export function settleDepots(w, note) {
-  if (!w.depots) return
-  const player = w.actors.find((a) => a.kind === 'player')
-  for (const [to, d] of Object.entries(w.depots)) {
+function depotsAt(w, to) {
+  const player = w.depots?.[to]
+  const out = player ? [player] : []
+  for (const d of Object.values(w.rivals ?? {})) if (d.to === to) out.push(d)
+  return out
+}
+
+function ownerId(d) {
+  return d.owner ?? 'us'
+}
+function available(d) {
+  return d?.bid > 0 ? Math.min(room(d), Math.floor(d.cash / d.bid)) : 0
+}
+
+// Manual sales bind a real warehouse, a minimum price and a maximum lot.
+// If another seller arrives first, the remainder stays on the wagon.
+function validDelivery(w, a, cmd) {
+  const d = w.rivals?.[cmd.id]
+  return !!(
+    d &&
+    d.owner === cmd.id &&
+    d.owner !== a.id &&
+    d.to === a.pos &&
+    cmd.to === a.pos &&
+    d.good === cmd.good &&
+    a.cargo[d.good] > 0 &&
+    available(d) &&
+    validPrice(cmd.bid) &&
+    cmd.bid > 0 &&
+    d.bid >= cmd.bid &&
+    Number.isSafeInteger(cmd.count) &&
+    cmd.count > 0
+  )
+}
+
+function settleDepots(w, note) {
+  const byId = (id) => w.actors.find((a) => a.id === id)
+  const sites = new Set([
+    ...Object.keys(w.depots ?? {}),
+    ...Object.values(w.rivals ?? {}).map((d) => d.to),
+  ])
+  for (const to of sites) {
     const market = w.markets[to]
-    if (!d.floor) continue
-    const before = d.cash
-    let sold = 0
-    while (d.cargo[d.good] > 0 && quote(market, d.good).sell >= d.floor) {
-      if (!trade(market, d, d.good, 'sell')) break
-      sold++
+    const sellers = depotsAt(w, to)
+    // Lower floors go first. Among equal offers the longest waiting seller
+    // goes first. Never give the earlier-created shop a permanent advantage.
+    sellers.sort(
+      (x, y) =>
+        x.floor - y.floor ||
+        (x.lastSale ?? -1) - (y.lastSale ?? -1) ||
+        ownerId(x).localeCompare(ownerId(y), 'en'),
+    )
+    for (const d of sellers) {
+      if (!d.floor || !d.cargo[d.good]) continue
+      const before = d.cash
+      let sold = 0
+      while (
+        d.cargo[d.good] > 0 &&
+        quote(market, d.good).sell >= d.floor &&
+        trade(market, d, d.good, 'sell')
+      )
+        sold++
+      if (!sold) continue
+      const earned = d.cash - before
+      d.lastSale = w.tick ?? 0
+      d.sold += sold
+      d.earned += earned
+      const owner = byId(ownerId(d))
+      note(
+        w,
+        `${towns[to].name}${d.owner ? (owner?.name ?? '同行') : ''}货仓卖出${goods[d.good]} × ${sold}，仓中进账 ${earned} G。`,
+        owner,
+      )
     }
-    if (!sold) continue
-    const earned = d.cash - before
-    d.sold += sold
-    d.earned += earned
-    note(w, `${towns[to].name}货仓卖出${goods[d.good]} × ${sold}，仓中进账 ${earned} G。`, player)
-  }
-  // A daylight visit cannot collect proceeds. Sweep after sales, before payroll.
-  const local = w.depots?.[player?.pos]
-  if (local?.keep && local.cash > local.keep) {
-    const amount = local.cash - local.keep
-    local.cash -= amount
-    player.cash += amount
-    local.collected = (local.collected ?? 0) + amount
-    note(w, `在${towns[player.pos].name}过夜，从货仓取回 ${amount} G，留仓 ${local.keep} G。`, player)
+    for (const d of sellers) {
+      if (!d.keep || d.cash <= d.keep) continue
+      const owner = byId(ownerId(d))
+      if (owner?.pos !== to) continue
+      const amount = d.cash - d.keep
+      d.cash -= amount
+      owner.cash += amount
+      d.collected = (d.collected ?? 0) + amount
+      note(w, `${owner.name}在${towns[to].name}过夜，从货仓取回 ${amount} G，留仓 ${d.keep} G。`, owner)
+    }
   }
 }
+export { depotsAt, ownerId, available, validDelivery, settleDepots }

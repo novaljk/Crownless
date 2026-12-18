@@ -112,7 +112,7 @@ test('a season of warehouse trading, ambushes and local collection survives offl
   const w = createWorld()
   for (const action of ['open', 'fund', 'policy']) {
     assert.ok(
-      command(w, { type: 'depot', action, good: 'grain', to: 'gray', bid: 9, floor: 11, keep: 40 }),
+      command(w, { type: 'depot', action, good: 'grain', to: 'gray', bid: 9, floor: 11, keep: 20 }),
     )
     if (action !== 'policy') tick(w)
   }

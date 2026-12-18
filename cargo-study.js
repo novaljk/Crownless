@@ -34,6 +34,7 @@ function inventory(w) {
     return load
   }
   for (const [id, m] of Object.entries(w.markets)) count(m.stock, id)
+  for (const d of Object.values(w.rivals ?? {})) assert(count(d.cargo, d.owner) <= d.capacity)
   let held = 0
   for (const a of w.actors) {
     const load = count(a.cargo, a.id)

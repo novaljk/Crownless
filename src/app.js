@@ -73,8 +73,16 @@ function shipment(a) {
   if (!f) return ''
   const m = w.markets[f.to]
   if (f.depot) {
-    const d = w.depots[f.to]
-    return `<p>${towns[f.from].name} → ${towns[f.to].name}货仓 · ${goods[f.good]} × ${a.cargo[f.good]}<br>${d.good === f.good && d.bid ? '现收 ' + d.bid + ' G，余款 ' + d.cash + ' G。' : '委托已变，可能改卖。'}</p>`
+    const buyers = Object.keys(f.allocations ?? { us: 1 }).map((id) => {
+      const d = id === 'us' ? w.depots?.[f.to] : w.rivals?.[id]
+      const name = id === 'us' ? '本团' : w.actors.find((o) => o.id === id)?.name
+      return (
+        name +
+        '仓 · ' +
+        (d?.good === f.good && d.bid ? '现收 ' + d.bid + ' G，余款 ' + d.cash + ' G' : '委托已变')
+      )
+    })
+    return `<p>${towns[f.from].name} → ${towns[f.to].name} · ${goods[f.good]} × ${a.cargo[f.good]}<br>${buyers.join('<br>')}。到站再比价。</p>`
   }
   return `<p>${towns[f.from].name} → ${towns[f.to].name} · ${goods[f.good]} × ${a.cargo[f.good]}<br>目的地尚缺 ${Math.max(0, m.target[f.good] - m.stock[f.good])} 份，尚未锁价。</p>`
 }
@@ -202,6 +210,9 @@ function watchPanel(a, pos) {
    ${shiftPanel(a, pos, assigned)}</div>`
 }
 function forces(a) {
+  const shop = w.rivals?.[a.id]
+  if (shop)
+    return `<p>在${towns[shop.to].name}经营${goods[shop.good]}仓，已取回 ${shop.collected} G。</p>${btn('查看同行货仓', 'warehouse', shop.to, 'wide')}`
   if (!['raider', 'guard'].includes(a.kind)) return ''
   const reserve = a.reserves?.length ?? 0
   const status = a.shift
@@ -299,7 +310,8 @@ function plan(a) {
       deal
         ? `<h2>${points[deal.from].name} → ${towns[deal.to].name}</h2>
     <p>${goods[deal.good]} × ${deal.count}　约 ${deal.length + (a.packing ? 1 : 0)} 刻${deal.packing || a.packing ? '（含加固一刻）' : ''}${deal.allowance ? '（含预留 ' + deal.allowance + ' 刻）' : ''}<br>${deal.loaded ? '预计收款 ' + deal.revenue : '进货 ' + deal.cost + '　预计毛利 ' + (deal.revenue - deal.cost)} G · 到站按现价成交</p>
-    ${btn('只跑这一趟', 'supply', deal.to + ':' + deal.good, 'wide gold')}`
+    ${deal.depot ? `<p>预计卖给同行仓 ${deal.depotCount} 件，余下交给市场。</p>` : ''}
+    ${btn('只跑这一趟', 'supply', deal.to + ':' + deal.good + (deal.depot ? ':private' : ''), 'wide gold')}`
         : '<p>暂时没有合算的去处。理货每天一班，市场付 5 G。</p>'
     }</div>`
     }
@@ -323,7 +335,7 @@ function market(a) {
       return `<tr><td>${goods[g]}</td><td class="${wanted ? 'good' : ''}">${m.stock[g]} / ${m.target[g]}</td><td>${a.cargo[g]}</td><td>${at ? btn(buy, 'buy', g, '', !m.stock[g] || buy > a.cash || load(a) >= a.capacity) : m.stock[g] ? buy : '—'}</td><td>${at ? btn(wanted ? sell : '—', 'sell', g, '', !wanted || !a.cargo[g]) : wanted ? sell : '—'}</td></tr>`
     })
     .join('')}</tbody></table>
-  ${btn(w.depots?.[selected] ? '查看当地货仓 · ' + w.depots[selected].cash + ' G' : '在这里开仓', 'warehouse', selected, 'wide')}
+  ${btn(w.depots?.[selected] ? '查看当地货仓 · ' + w.depots[selected].cash + ' G' : Object.values(w.rivals ?? {}).some((d) => d.to === selected) ? '同行报价与开仓' : '在这里开仓', 'warehouse', selected, 'wide')}
   <div class="sub"><h3>补货请求 · 按交付时成交</h3>${btn('设为保供地', 'chooseTown', selected)}</div>
   ${
     requests(w)
@@ -645,6 +657,12 @@ function start() {
         selected = id
         following = false
         break
+      case 'sellRival': {
+        const [owner, to, good, count, bid] = id.split(':')
+        if (command(w, { type: act, id: owner, to, good, count: Number(count), bid: Number(bid) }))
+          runTick()
+        break
+      }
       case 'depot': {
         const [action, to, good] = id.split(':')
         if (command(w, { type: 'depot', action, to, good })) runTick()
@@ -701,9 +719,9 @@ function start() {
         }
         break
       default: {
-        const [to, good] = id.split(':')
+        const [to, good, privateSale] = id.split(':')
         const type = act === 'mode' ? id : act === 'go' ? 'move' : act
-        if (command(w, { type, id, to, good })) {
+        if (command(w, { type, id, to, good, privateSale: privateSale === 'private' })) {
           tab = 'plan'
           following = true
         }

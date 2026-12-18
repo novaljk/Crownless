@@ -11,6 +11,7 @@
     "competition": "node competition-study.js",
     "cargo": "node cargo-study.js",
     "depot": "node depot-study.js",
+    "rivals": "node rival-study.js",
     "simulate": "node simulate.js"
   }
 }

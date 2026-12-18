@@ -1,5 +1,6 @@
 import { raidTarget } from './raids.js'
-import { depotIssue, executeDepot, settleDepots } from './depot.js'
+import { depotIssue, executeDepot, settleDepots, validDelivery, acceptShipment } from './depot.js'
+import { invest, reviewRivals } from './invest.js'
 import { loaded, seize, reclaim, sellSpoils } from './spoils.js'
 import { closeAccounts } from './accounts.js'
 import { standDown, recall, autoRecallCost } from './roster.js'
@@ -168,7 +169,11 @@ export function command(w, cmd) {
     return true
   }
   if (type === 'supply' && (!Object.hasOwn(towns, to) || !Object.hasOwn(goods, good))) return false
-  if (type === 'depot') {
+  if (type === 'sellRival') {
+    if (!validDelivery(w, a, cmd)) return false
+    a.pending = { ...cmd, count: Math.min(cmd.count, a.cargo[good]) }
+    a.mode = 'rest'
+  } else if (type === 'depot') {
     if (depotIssue(w, a, cmd)) return false
     if (cmd.action === 'policy') {
       note(w, executeDepot(w, a, cmd), a)
@@ -209,7 +214,7 @@ export function command(w, cmd) {
     type === 'watch'
       ? { to, contract: cmd.contract === true }
       : type === 'supply'
-        ? { to, good }
+        ? { to, good, ...(cmd.privateSale === true ? { privateSale: true } : {}) }
         : ['hunt', 'escort'].includes(type)
           ? { id }
           : null
@@ -278,6 +283,30 @@ function plan(w, a) {
   a.bid = null
   a.haul = null
   if (a.shift) return a.shift.pos
+  if (a.pending?.type === 'sellRival') {
+    const order = a.pending
+    let n = 0
+    const d = w.rivals?.[order.id]
+    const cash = a.cash
+    if (validDelivery(w, a, order)) {
+      while (n < order.count && acceptShipment(d, a, order.good)) n++
+    }
+    if (n) {
+      d.lastReceipt = w.tick
+      w.totals.sold += n
+      w.totals.playerSales += n
+    }
+    note(
+      w,
+      n
+        ? `卖给${byId(w, order.id).name}货仓${goods[order.good]} × ${n}，收到 ${a.cash - cash} G。`
+        : '同行报价或余量已变，货物留在本团。',
+      a,
+    )
+    a.busy = true
+    delete a.pending
+    return null
+  }
   if (a.pending?.type === 'depot') {
     note(w, executeDepot(w, a, a.pending), a)
     a.busy = true
@@ -329,6 +358,7 @@ function plan(w, a) {
     else if (a.cash < wage * 4 && wage < 5) a.recovering = true
     if (a.recovering) return work(w, a)
   }
+  if (a.kind === 'merchant' && a.mode === 'trade' && invest(w, a, note)) return null
   considerSupply(w, a, note)
   if (a.mode === 'trade' || a.mode === 'supply' || a.errand) return marketTurn(w, a, note, work)
   if (a.mode === 'watch') return a.job.to
@@ -650,8 +680,9 @@ export function tick(w) {
       note(w, '抵达' + points[a.pos].name + '。', a)
     }
   if (w.tick % 4 === 0) {
-    if (w.depots) settleDepots(w, note)
+    if (w.depots || w.rivals) settleDepots(w, note)
     produce(w.markets, w.tick / 4)
+    if (w.rivals) reviewRivals(w, note)
     w.totals.forged += w.markets.iron.last.forged
     for (const m of Object.values(w.markets)) w.totals.missed += sum(m.last.shortage)
     w.worked = {}

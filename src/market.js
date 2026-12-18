@@ -97,7 +97,7 @@ export function produce(markets, day) {
     market.cash += income - expense
     market.last = { day, produced, consumed, shortage, income, expense, forged }
     market.history ??= []
-    market.history.push({ day, shortage, forged })
+    market.history.push({ day, shortage, forged, consumed })
     if (market.history.length > 7) market.history.shift()
   }
 }

@@ -10,10 +10,20 @@ function run(w, n) {
 }
 const sum = (xs) => xs.reduce((x, y) => x + y, 0)
 const qty = (w, g) =>
-  sum(w.actors.map((a) => a.cargo[g])) + sum(Object.values(w.markets).map((m) => m.stock[g]))
+  sum(
+    [...w.actors, ...Object.values(w.depots ?? {}), ...Object.values(w.rivals ?? {})].map(
+      (a) => a.cargo[g],
+    ),
+  ) + sum(Object.values(w.markets).map((m) => m.stock[g]))
 const money = (w) =>
-  sum([...w.actors, ...Object.values(w.markets)].map((a) => a.cash)) +
-  sum(Object.values(w.bounties).map((b) => b.amount))
+  sum(
+    [
+      ...w.actors,
+      ...Object.values(w.markets),
+      ...Object.values(w.depots ?? {}),
+      ...Object.values(w.rivals ?? {}),
+    ].map((a) => a.cash),
+  ) + sum(Object.values(w.bounties).map((b) => b.amount))
 
 test('absence and no orders leave exactly the same economy and autonomous parties', () => {
   const idle = createWorld(),
@@ -23,6 +33,7 @@ test('absence and no orders leave exactly the same economy and autonomous partie
   run(absent, 336)
   assert.deepEqual(idle.markets, absent.markets)
   assert.deepEqual(idle.actors.slice(1), absent.actors)
+  assert.deepEqual(idle.rivals, absent.rivals)
   assert.deepEqual(idle.totals, absent.totals)
   assert.ok(idle.totals.fights > 0 && idle.totals.sold > 0 && idle.totals.forged > 0)
 })

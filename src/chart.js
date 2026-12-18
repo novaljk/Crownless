@@ -1,5 +1,6 @@
 import { trafficAt } from './traffic.js'
 import { towns, roads, points, route } from './map.js'
+import { goods } from './market.js'
 const colors = { player: '#e7ac40', merchant: '#267667', guard: '#426198', raider: '#a6422a' }
 function land() {
   let seed = 7
@@ -85,10 +86,19 @@ export function render(w, focus, actorId, view) {
       : `<circle class="rim" r="${loads ? 8 : 5}" stroke="#644a30" fill="${fill}" stroke-width="2"/>`
     chart += `<g role="button" tabindex="0" data-act="loc" data-id="${id}" aria-label="${name}" transform="translate(${x} ${y})"><title>${name}${loads ? ` · 近七日载货 ${loads} 趟，有护卫 ${guarded} 趟` : ''}</title>
       <circle r="19" fill="transparent"/>${selected ? '<circle r="26" stroke="#a8691e" stroke-width="3" fill="none"/>' : ''}${label}</g>`
-    if (w.depots?.[id]) {
-      const d = w.depots[id]
-      chart += `<g role="button" tabindex="0" data-act="warehouse" data-id="${id}" aria-label="${name}货仓" transform="translate(${x + 32} ${y - 12})"><title>${name}货仓 · ${d.cargo[d.good]}/${d.capacity} · ${d.cash} G</title>
-      <rect class="rim" x="-12" y="-12" width="24" height="24" rx="5" stroke="#fff0b6" stroke-width="2" fill="#28574a"/><text text-anchor="middle" y="5" fill="#fff0b6" font-size="15">仓</text></g>`
+    const own = w.depots?.[id]
+    const rivals = Object.values(w.rivals ?? {}).filter((d) => d.to === id)
+    if (own || rivals.length) {
+      const warehouses = own ? [own, ...rivals] : rivals
+      const summary = warehouses
+        .map((d) => {
+          const owner = d === own ? '本团' : (w.actors.find((b) => b.id === d.owner)?.name ?? '同行')
+          return `${owner} · ${goods[d.good]} ${d.cargo[d.good]}/${d.capacity} · ${d.cash} G`
+        })
+        .join('，')
+      const badge = own && rivals.length ? '我+' + rivals.length : own ? '我仓' : '商仓' + rivals.length
+      chart += `<g role="button" tabindex="0" data-act="warehouse" data-id="${id}" aria-label="${name}货仓，${summary}" transform="translate(${x + 46} ${y - 6})"><title>${name}货仓 · ${summary}</title>
+      <rect class="rim" x="-21" y="-12" width="42" height="24" rx="5" stroke="#fff0b6" stroke-width="2" fill="${own ? '#28574a' : '#714926'}"/><text text-anchor="middle" y="5" fill="#fff0b6" font-size="14">${badge}</text></g>`
     }
     const group = w.actors.filter((a) => a.pos === id)
     group.forEach((a, i) => {
