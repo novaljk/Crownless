@@ -168,6 +168,11 @@ export function finishAutomation(w, a) {
       run.defeats = (run.defeats ?? 0) + 1
       run.maxDefeats = Math.max(run.maxDefeats ?? 0, run.defeats)
     } else if (r.plan.outcome === 'win') delete run.defeats
+    if (r.coordination) {
+      run.coordinated = (run.coordinated ?? 0) + 1
+      if (r.coordination.auto) run.autoCoordinated = (run.autoCoordinated ?? 0) + 1
+      if (r.coordination.both) run.pairedWins = (run.pairedWins ?? 0) + 1
+    }
     if (r.support) {
       run.joint = (run.joint ?? 0) + 1
       run.cuts = (run.cuts ?? 0) + Number(r.support.cut)

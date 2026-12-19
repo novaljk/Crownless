@@ -1,3 +1,4 @@
+import { coordinationStatus } from './coordination-view.js'
 import { reportAt } from './combat-log.js'
 import { points } from './map.js'
 import { terrainAt, terrainNames } from './terrain.js'
@@ -43,15 +44,18 @@ function stepPanel(a, j, btn) {
       )
     })
     .join('')
-  const action = pick.change
-    ? '仅此战 · ' + pick.change.label + ' ' + estimate(pick.change)
-    : manual
-      ? '本次指定'
-      : to
-        ? '自动侧撤'
-        : a.sidestep
-          ? '不自动退 · ' + reason
-          : '原令'
+  const action =
+    pick.coordination?.auto && !pick.to
+      ? '自动协同 · ' + pick.coordination.label + ' ' + estimate(pick)
+      : pick.change
+        ? '仅此战 · ' + pick.change.label + ' ' + estimate(pick.change)
+        : manual
+          ? '本次指定'
+          : to
+            ? '自动侧撤'
+            : a.sidestep
+              ? '不自动退 · ' + reason
+              : '原令'
   const orders = options
     .filter((id) => id !== to)
     .map((id) => btn('只退这一步 → ' + place(id), 'stepOnce', tick + ':' + id))
@@ -61,8 +65,10 @@ function stepPanel(a, j, btn) {
   const warning = wagons.length
     ? '同路遇险 · ' + wagons.join('、') + (cover ? '，原定为' + cover + '求胜' : '') + '。'
     : ''
+  const prior = pick.coordination?.auto ? pick.coordination.prior : plan
   const locate = btn('看路线', 'showStep', '', 'step-locate')
-  return `<div class="step-panel">${locate}<b>第 ${tick} 刻 · ${action} → ${place(to ?? direct)}</b><div>${terrainNames[terrainAt(field)]}按常令 · ${plan.strength}∶${plan.enemy} 预计${result[plan.outcome]}。${warning}${options.length ? '红箭迎战，青箭侧撤。实线为本刻选择。退后续巡，仍可能被追。' : '本刻无安全退路。'}</div>
+  return `<div class="step-panel">${locate}<b>第 ${tick} 刻 · ${action} → ${place(to ?? direct)}</b><div>${terrainNames[terrainAt(field)]}按原阵 · ${prior.strength}∶${prior.enemy} 预计${result[prior.outcome]}。${warning}${options.length ? '红箭迎战，青箭侧撤。实线为本刻选择。退后续巡，仍可能被追。' : '本刻无安全退路。'}</div>
+ ${coordinationStatus(a, j, btn, true)}
  <div class="chips">${swaps}${orders}${stay}${undo}${stepControl(a, btn)}</div></div>`
 }
 function stepHistory(w, btn, run = w.automation?.current) {

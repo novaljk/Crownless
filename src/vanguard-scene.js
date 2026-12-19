@@ -19,8 +19,8 @@ const arms = {
 }
 
 function fighter(u, wounded) {
-  return `<g class="vg-unit" ${u.support ? 'color="#ce7828"' : ''} stroke="${ink}" stroke-linejoin="round" stroke-width="1.4">
-  <title>${escape(u.name)}${wounded ? '伤休' + wounded + '日' : ''}</title>
+  return `<g class="vg-unit" data-slot="${u.slot}" ${u.support ? 'color="#ce7828"' : ''} stroke="${ink}" stroke-linejoin="round" stroke-width="1.4">
+  <title>${u.tag}${escape(u.name)}${wounded ? '伤休' + wounded + '日' : ''}</title>
   <ellipse cy="1" rx="13" ry="2.5" fill="#372f23" opacity=".32" stroke="none"/>
   ${u.decisive ? '<ellipse rx="16" ry="4" fill="#ffc559" stroke="#6a4e23"/>' : ''}
   <g class="${wounded ? 'vg-hurt' : ''}">
@@ -106,21 +106,41 @@ function caption(y, left, middle, right) {
   <text x="353" y="17" text-anchor="end">${escape(right)}</text></g>`
 }
 
-function lineLabel(units) {
+function lineLabel(units, prefix) {
   const wounded = units.filter((u) => u.hurt)
-  if (!wounded.length) return units.length + ' 人'
+  if (!wounded.length) return prefix + '方 ' + units.length + ' 人'
   return wounded.length === 1
-    ? wounded[0].name.slice(0, 3) + '伤' + wounded[0].hurt + '日'
-    : wounded.length + ' 人伤'
+    ? wounded[0].tag + wounded[0].name.slice(0, 2) + '伤' + wounded[0].hurt + '日'
+    : prefix + '方 ' + wounded.length + ' 人伤'
+}
+
+// Index before filtering. A lead may have retired and a detached soldier
+// still owns a place in the saved roster. Relief fighters keep column order.
+function roster(side, prefix) {
+  let relief = 0
+  return side.ranks.map((u, index) => {
+    const slot = u.support ? '援' + ++relief : String(index + 1)
+    return { ...u, slot, tag: u.support ? slot : prefix + slot }
+  })
 }
 
 export function vanguardScene(r, animate) {
   const o = r.opening
-  const lead = r.us.ranks[o.lead]
-  const rival = r.them.ranks[o.rival]
-  const left = r.us.ranks.filter((u) => u.main)
-  const right = r.them.ranks.filter((u) => u.main)
+  const us = roster(r.us, '我')
+  const them = roster(r.them, '敌')
+  const left = us.filter((u) => u.main)
+  const right = them.filter((u) => u.main)
   const { outcome, strength, enemy } = r.plan
+  const verdict =
+    outcome === 'escape' ? '主阵脱离' : `主阵${outcome === 'win' ? '胜' : '败'}  ${strength} : ${enemy}`
+  const main = `<g class="vg-main">${mainStage(left, right, outcome)}</g>
+  ${caption(142, outcome === 'escape' ? '我方' : lineLabel(left, '我'), verdict, outcome === 'escape' ? '敌方' : lineLabel(right, '敌'))}`
+  const cls = 'vg-scene' + (animate ? ' vg-play' : '')
+  if (!o?.result)
+    return `<svg xmlns="http://www.w3.org/2000/svg" class="${cls} vg-only" viewBox="0 82 360 84" role="img" aria-label="${verdict}">
+    <rect y="82" width="360" height="84" fill="#c8b387"/>${main}</svg>`
+  const lead = us[o.lead]
+  const rival = them[o.rival]
   const effect = o.injury
     ? '伤退 ' + o.injury + ' 日'
     : o.result === 'tie'
@@ -128,17 +148,14 @@ export function vanguardScene(r, animate) {
       : o.result === 'win'
         ? '抢先 +' + o.bonus
         : '受阻 −' + Math.abs(o.bonus)
-  const verdict =
-    outcome === 'escape' ? '主阵脱离' : `主阵${outcome === 'win' ? '胜' : '败'}  ${strength} : ${enemy}`
-  const label = `${r.us.name}对${r.them.name}，${lead.name}对${rival.name}，${o.reason}。${verdict}`
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="vg-scene${animate ? ' vg-play' : ''}" viewBox="0 0 360 166" role="img" aria-label="${escape(label)}">
+  const label = `${r.us.name}对${r.them.name}，${lead.tag}${lead.name}对${rival.tag}${rival.name}，${o.reason}。${verdict}`
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="0 0 360 166" role="img" aria-label="${escape(label)}">
   <title>${escape(label)}</title>
   <rect width="360" height="166" fill="#e0c597"/><circle cx="180" cy="47" r="16" fill="#fff1bb"/>
   <g fill="#687960" opacity=".65">${backdrop(o.terrain)}</g>
   <path fill="#9d915f" d="M0 61Q180 69 360 61V82H0Z"/><path fill="#c8b387" d="M0 82H360V142H0Z"/>
   <path stroke="#f4dfb0" d="M0 82H360M180 88V137" stroke-dasharray="5 4"/>
   <g class="vg-first">${duel(lead, false, o.result, o.injury)}${duel(rival, true, o.result, 0)}${contact(50)}</g>
-  <g class="vg-main">${mainStage(left, right, outcome)}</g>
-  ${caption(0, '我 ' + lead.name.slice(0, 3) + ' ' + o.left, '前哨 · ' + effect, o.right + ' ' + rival.name.slice(0, 3) + ' 敌')}
-  ${caption(142, outcome === 'escape' ? '我方' : '我 ' + lineLabel(left), verdict, outcome === 'escape' ? '敌方' : '敌 ' + lineLabel(right))}</svg>`
+  ${caption(0, lead.tag + lead.name.slice(0, 3) + ' ' + o.left, '前哨 · ' + effect, o.right + ' ' + rival.tag + rival.name.slice(0, 3))}
+  ${main}</svg>`
 }

@@ -1,3 +1,4 @@
+import { nextRankPair } from './coordination-growth.js'
 import { withOrders, patrolChoice, redirectPatrol, followPatrol } from './patrol.js'
 import { orderRebuild, cancelRebuild, rebuildTurn, afterLoss } from './rebuild.js'
 import { rematch, decisiveHire } from './rematch.js'
@@ -243,6 +244,10 @@ function applyCommand(w, cmd) {
     return true
   }
   if (type === 'response' && typeof cmd.value === 'string' && Object.hasOwn(responses, cmd.value)) {
+    // Promoting the displayed one-off maneuver to a standing order
+    // supersedes its one-off ticket, never a requested retreat.
+    if (cmd.value === 'coordinate' && a.stepOnce && patrolPreview(w)?.change?.coordination)
+      delete a.stepOnce
     a.response = cmd.value
     return true
   }
@@ -629,7 +634,18 @@ function plan(w, a, relief, march) {
   return circuit[a.waypoint]
 }
 
-function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, escorted, temporary) {
+function encounter(
+  w,
+  a,
+  b,
+  flank = false,
+  contact = '遭遇',
+  ally,
+  defense,
+  escorted,
+  temporary,
+  manualCoordination,
+) {
   if (a.kind === 'raider' || a.cooldown || b.cooldown || (towns[b.pos] && towns[a.pos])) return
   if (!stats(a).ready || !stats(b).ready) return
   const before = stats(a).wounded
@@ -641,13 +657,28 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, es
   const orders = cover?.commit ? { ...a, stance: 'press' } : a
   const joint = ally && jointPlan(orders, b, ally, pos, w.counter)
   const enemy = joint?.enemy ?? b
-  const front = joint?.cut ? joint.front : a
+  const coordinated = joint?.coordination ?? manualCoordination
+  const front = joint?.cut || joint?.coordination ? joint.front : a
+  const deployed = joint?.coordination ? { ...orders, formation: coordinated.formation } : orders
   const trace =
-    a.id === 'us' ? beginFight(w, orders, enemy, pos, flank, contact, front === a ? null : front) : null
+    a.id === 'us'
+      ? beginFight(w, deployed, enemy, pos, flank, contact, front === a ? null : front)
+      : null
+  if (trace && coordinated) {
+    trace.record.coordination = coordinated
+    const t = w.totals
+    t.coordinated = (t.coordinated ?? 0) + 1
+    if (coordinated.auto) t.autoCoordinated = (t.autoCoordinated ?? 0) + 1
+    if (coordinated.both) t.pairedWins = (t.pairedWins ?? 0) + 1
+  }
   if (temporary) trace.record.temporary = temporary
   if (cover) trace.record.convoy = cover
   const decisive =
     trace?.record.plan.outcome === 'win' && !flank && decisiveHire(orders, b, pos, ally, w.counter)
+  if (trace?.record.plan.outcome === 'loss' && joint) {
+    const lesson = nextRankPair(orders, b, ally, pos, w.counter)
+    if (lesson) trace.record.pairGrowth = lesson
+  }
   const opponents = trace?.record.plan.outcome === 'loss' && !flank ? structuredClone([b, ally]) : null
   const interception = flank && flankBattle(a, b, orders.stance, pos, day)
   const result = interception || battle(front, enemy, orders.stance, pos, day)
@@ -658,6 +689,7 @@ function encounter(w, a, b, flank = false, contact = '遭遇', ally, defense, es
     if (winner === a.id) w.totals.flankWins++
   }
   const report =
+    (coordinated?.auto ? '自动协同，' + coordinated.label + '。' : '') +
     (temporary ? '仅此战改用' + temporary + '。' : '') +
     (cover?.commit ? '为' + cover.name + '临时改用求胜。' : '') +
     assembly +
@@ -1051,7 +1083,7 @@ export function tick(w) {
     if (paired.has(ally.id) || enemy.cooldown) continue
     if (enemy.recovering && !onDuty(ally) && pursuits.get(ally.id) !== enemy.id) continue
     const support = assistance?.(ally, enemy)
-    const result = withOrders(pick, ally, enemy, support, (temporary) =>
+    const result = withOrders(pick, ally, enemy, support, (temporary, coordination) =>
       encounter(
         w,
         ally,
@@ -1068,6 +1100,7 @@ export function tick(w) {
         defense,
         undefined,
         temporary,
+        coordination,
       ),
     )
     recordDefense(defense, ally, enemy, result)

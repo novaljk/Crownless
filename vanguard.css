@@ -34,6 +34,21 @@
   --vg-duration: 1.9s;
   --vg-delay: 1.7s;
 }
+.vg-joint .vg-scene {
+  margin-top: 0;
+}
+.vg-joint .support-scene {
+  margin-bottom: 2px;
+}
+.vg-joint .vg-first {
+  --vg-delay: 1.1s;
+}
+.vg-joint .vg-main {
+  --vg-delay: 2.8s;
+}
+.vg-joint .vg-only .vg-main {
+  --vg-delay: 1.1s;
+}
 .vg-scene .vg-lead,
 .vg-scene .vg-rank {
   transform: translateX(var(--vg-end));
@@ -62,7 +77,70 @@
     animation-name: vg-clash;
   }
   .vg-play .vg-retreat {
-    animation: vg-retreat 1.2s 1.7s ease-out both;
+    animation: vg-retreat 1.2s var(--vg-delay) ease-out both;
+  }
+  .vg-run .vg-through {
+    animation: vg-pass 1.1s ease-out both;
+  }
+  .vg-run .vg-stop {
+    animation: vg-check 1.1s ease-in-out both;
+  }
+  .vg-run .vg-interceptor {
+    animation: vg-block 1.1s ease-in-out both;
+  }
+  .vg-run .vg-interceptor.vg-miss {
+    animation: vg-late 1.1s ease-out both;
+  }
+  .vg-run .vg-first,
+  .vg-run .vg-main {
+    animation: vg-light 0.23s var(--vg-delay) ease-out both;
+  }
+}
+@keyframes vg-light {
+  from {
+    opacity: 0.34;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes vg-pass {
+  from {
+    transform: translateX(78px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes vg-check {
+  from {
+    transform: translateX(32px);
+  }
+  55% {
+    transform: translateX(-7px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes vg-block {
+  from {
+    transform: translateX(-23px);
+  }
+  55% {
+    transform: translateX(1px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes vg-late {
+  0%,
+  46% {
+    transform: translateY(28px);
+  }
+  to {
+    transform: translateY(0);
   }
 }
 @keyframes vg-retreat {

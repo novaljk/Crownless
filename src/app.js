@@ -1,3 +1,4 @@
+import { growthHint } from './coordination-view.js'
 import { stepPanel } from './sidestep-view.js'
 import { careOutlook } from './care.js'
 import { rebuildPanel, lossBrief } from './rebuild-view.js'
@@ -468,7 +469,7 @@ function team(a) {
       const disabled =
         !at || !!u.wounded || u.role === 'leader' || load(a) > a.capacity - roles[u.role].capacity
       const condition = u.wounded ? '伤休 ' + u.wounded + ' 日' : line.includes(u) ? '就绪' : '停战'
-      return `<tr><td>${u.name}${u.decisiveAt ? '<br>' + btn('首功 ' + u.decisiveAt + ' 刻', 'detail', u.decisiveAt, '', !reportAt(w, u.decisiveAt)) : ''}${u.blocked ? '<br><small>拦下 ' + u.blocked + ' 人</small>' : ''}</td><td>${u.xp}${u.training ? ' · 操练+' + u.training : ''}</td><td class="${line.includes(u) ? 'good' : 'bad'}">${condition}</td><td>${i ? btn('休役', 'standDown', i, '', disabled || s.wage <= 3 || s.wounded >= s.wage - 1) + ' ' + btn('遣散', 'dismiss', i, '', disabled) : ''}</td></tr>`
+      return `<tr><td>${i + 1} · ${u.name}${u.decisiveAt ? '<br>' + btn('首功 ' + u.decisiveAt + ' 刻', 'detail', u.decisiveAt, '', !reportAt(w, u.decisiveAt)) : ''}${u.blocked ? '<br><small>拦下 ' + u.blocked + ' 人</small>' : ''}</td><td>${u.xp}${u.training ? ' · 操练+' + u.training : ''}</td><td class="${line.includes(u) ? 'good' : 'bad'}">${condition}</td><td>${i ? btn('休役', 'standDown', i, '', disabled || s.wage <= 3 || s.wounded >= s.wage - 1) + ' ' + btn('遣散', 'dismiss', i, '', disabled) : ''}</td></tr>`
     })
     .join('')}</table>
   <p>城内可休役，至少保留三人。参战 3、10、25 次各加 1 战力，整日休整可多恢复一天伤势。</p>
@@ -576,20 +577,32 @@ function showBattle(r, replay = false) {
     box.innerHTML = ''
     return
   }
+  box.dataset.replay = String(replay)
   box.dataset.start = w.tick
   box.hidden = false
   box.innerHTML = banner(r, btn, !reduced)
   if (replay) box.scrollIntoView({ block: 'center' })
-  hideTimer = setTimeout(() => showBattle(null), replay ? 8000 : r.opening?.result ? 5500 : 3900)
+  hideTimer = setTimeout(
+    () => showBattle(null),
+    replay ? 8000 : r.support || r.opening?.result ? 5500 : 3900,
+  )
 }
-function lastBattle() {
+function lastBattle(threat) {
   const box = el('fight')
-  if (!box.hidden && w.tick - Number(box.dataset.start) > 3) showBattle(null)
+  if (
+    !box.hidden &&
+    w.tick > Number(box.dataset.start) &&
+    (threat || (!clock.running && box.dataset.replay !== 'true'))
+  )
+    showBattle(null)
+  const replaying = !box.hidden && box.dataset.replay === 'true'
   const r = w.battles?.[0]
   if (r !== shown) {
     shown = r
-    if (!r || catchingUp || r.tick < w.tick - 3) showBattle(null)
-    else showBattle(r)
+    if (!replaying) {
+      if (!r || catchingUp || (threat && r.tick !== w.tick) || r.tick < w.tick - 3) showBattle(null)
+      else showBattle(r)
+    }
   }
   if (r)
     el('report').innerHTML +=
@@ -711,8 +724,10 @@ function draw() {
         ? btn('改用求胜 · 强攻能赢就打，可能受伤', 'stance', 'press')
         : btn('查看战阵合练', 'tab', 'mastery')) +
       '</div>'
-  lastBattle()
+  lastBattle(view.joint)
   const recent = w.battles?.[0]
+  if (recent?.pairGrowth && recent.tick === w.tick)
+    el('report').innerHTML += growthHint(recent.pairGrowth, recent.us.ranks, true)
   if (recent?.unlocked && w.tick - recent.tick <= 3)
     el('report').innerHTML +=
       '<div class="sub win-order"><span>' +
@@ -1162,6 +1177,7 @@ function start() {
         command(w, { type: act, value: !p().stayLoaded })
         break
       case 'showStep':
+        showBattle(null)
         break
       case 'stepOnce': {
         const [t, to] = id.split(':')

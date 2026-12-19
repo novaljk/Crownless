@@ -1,12 +1,12 @@
-import { jointPlan } from './joint.js'
+import { coordinatedPlan, jointPlan } from './joint.js'
 import { fieldOrder, formations } from './formations.js'
 import { sidestep } from './sidestep.js'
 import { advance, points } from './map.js'
 import { scoutsSee } from './routing.js'
 import { startDefense } from './defense.js'
 import { decideCover } from './cover.js'
-// Compare one change at a time. Keep the player's standing interception,
-// skill and kit orders, and recompute who actually remains on the line.
+// Keep the familiar single-order shortcuts. Offer at most one additional
+// no-wound interception when it earns a different result.
 function turns(a, joint, pick, counter) {
   const choices = []
   if (pick.plan.outcome === 'win' && !pick.plan.injury && !pick.plan.opening?.injury) return choices
@@ -22,6 +22,16 @@ function turns(a, joint, pick, counter) {
     )
       continue
     choices.push({ id, change, plan, hurt, role: chosen?.role, label: formations[id] ?? '强攻' })
+  }
+  const best = coordinatedPlan(a, joint.lead, joint.ally, pick.field, counter)
+  if (best && !choices.some((o) => !o.hurt && Number(!!o.plan.tactic) <= Number(!!best.plan.tactic))) {
+    best.coordination.auto = false
+    choices.push({
+      ...best,
+      id: best.change.formation + '-' + best.change.response,
+      label: best.coordination.label,
+      hurt: 0,
+    })
   }
   return choices.sort((a, b) => a.hurt - b.hurt)
 }
@@ -162,16 +172,16 @@ function followPatrol(w, a, patrolling) {
 // standing orders before another actor can make a decision.
 function withOrders(pick, a, b, ally, fight) {
   if (!pick?.change || a.id !== 'us' || b.id !== pick.lead || ally?.id !== pick.ally) return fight()
-  const { change } = pick.change
-  const key = Object.keys(change)[0]
-  const had = Object.hasOwn(a, key)
-  const original = a[key]
-  a[key] = change[key]
+  const { change, coordination, label } = pick.change
+  const restore = Object.keys(change).map((key) => [key, Object.hasOwn(a, key), a[key]])
+  Object.assign(a, change)
   try {
-    return fight(pick.change.label)
+    return fight(label, coordination)
   } finally {
-    if (had) a[key] = original
-    else delete a[key]
+    for (const [key, had, value] of restore) {
+      if (had) a[key] = value
+      else delete a[key]
+    }
   }
 }
 export { patrolChoice, redirectPatrol, followPatrol, withOrders }

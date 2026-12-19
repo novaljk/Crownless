@@ -1,3 +1,4 @@
+import { coordinationReview } from './coordination-view.js'
 import { rematchView, distinctive } from './rebuild-view.js'
 import { convoyReview, wagon } from './convoy-view.js'
 import { reportAt } from './combat-log.js'
@@ -61,7 +62,7 @@ function supportReview(r) {
   if (!h) return ''
   if (h.options) {
     const chosen = h.options.find((o) => o.role === h.role)
-    return `<div class="cut-orders"><strong>交锋时预估 · ${responses[h.order]}</strong><p>${formationComparison(h)}</p>
+    return `<div class="cut-orders"><strong>交锋时预估 · ${responses[h.order]}</strong><p>${formationComparison({ ...h, coordination: r.coordination, plan: r.plan })}</p>
   ${h.assembly && h.assembly !== r.pos ? `<p>敌军集结在${points[h.assembly].name}，交错后本团抵达${points[r.pos].name}。</p>` : ''}
   ${h.untrained ? `<p>保持出阵人选，若无合练 · ${action({ plan: h.untrained }) ?? ''} ${h.untrained.strength}∶${h.untrained.enemy} ${{ win: '胜', loss: '败', escape: '脱离' }[h.untrained.outcome]}${h.untrained.injury || h.untrained.opening.injury ? ' · 有伤' : ''}<br>实战 · ${action(r)} ${r.plan.strength}∶${r.plan.enemy} ${outcome(r)}${r.plan.injury || r.opening?.injury ? ' · 有伤' : ' · 无伤'}</p>` : ''}
   ${chosen ? `<p>${chosen.test.reason}</p>` : ''}
@@ -79,28 +80,40 @@ function supportReview(r) {
 // Separate approach lanes show the intercepted rear and the actual fighters
 // joining the main body. A replay only needs the saved column and result.
 function approach(h) {
-  const n = h.count - h.blocked
+  const through = h.count - h.blocked
   const label = h.cut
-    ? `${roles[h.role].name}拦下 ${h.blocked}/${h.count} · ${n} 人通过`
-    : `全队迎战 · ${n} 人增援`
-  const troops = h.column
+    ? `我${h.index + 1}${roles[h.role].name} · 拦下 ${h.blocked}/${h.count}`
+    : '全队迎战 · 未分兵'
+  const lanes = h.column
     .map((role, i) => {
-      const passed = i < n
-      const y = i ? 47 : 23
-      const move = passed ? 'through' : 'stopped'
-      const path = passed ? `M81 ${y - 9}H10l6 -5M10 ${y - 9}l6 5` : `M82 ${y - 9}H46m0 -8v16`
-      return `<g><path d="${path}" fill="none" stroke="${passed ? '#f3a44b' : '#72d5cd'}" stroke-width="2"/><g transform="translate(${passed ? 22 : 61} ${y})"><g class="column-${move}"><g transform="scale(-.43 .43)" color="#d67f36">${figure({ role })}</g></g></g><text x="87" y="${y - 4}" font-size="12" fill="#ffe3b3">${roles[role]?.name ?? '援兵'}</text></g>`
+      const passed = i < through
+      const y = h.count === 1 ? 32 : 17 + 30 * i
+      const color = passed ? '#ffcf75' : '#86ead7'
+      const end = passed ? 152 : 198
+      const path = passed ? 'M229 0H137l6 -5M137 0l6 5' : 'M229 0H184m0 -10v20'
+      return `<g transform="translate(0 ${y})" data-reinforcement="${i + 1}">
+      <path d="${path}" stroke="${color}" fill="none" stroke-width="2"/>
+      <g transform="translate(${end} 12)"><g class="vg-${passed ? 'through' : 'stop'}">
+        <g transform="scale(-.53 .53)" color="#ce7828">${figure({ role })}</g>
+      </g></g>
+      <text x="250" y="5" font-size="14" fill="${color}">援${i + 1}${roles[role]?.name ?? '援兵'} · ${passed ? '通过' : '受阻'}</text></g>`
     })
     .join('')
-  const unit = h.cut
-    ? `<g transform="translate(39 ${h.count === 2 && n === 1 ? 48 : 33}) scale(.5)" color="#167d79">${figure({ role: h.role })}</g>`
+  // Keep the detached soldier outside the lane of a passing reinforcement.
+  const intercept = h.cut
+    ? `<g transform="translate(${h.blocked ? 166 : 226} ${h.blocked ? (through ? 60 : 45) : 60})">
+      <g class="vg-interceptor${h.blocked ? '' : ' vg-miss'}">
+      <g transform="scale(.56)" color="#167d79">${figure({ role: h.role })}</g></g></g>`
     : ''
-  return `<svg class="support-scene" aria-label="${h.name} · ${label}" viewBox="0 0 360 53"><rect width="360" height="53" fill="#35382d"/>${troops}${unit}<path d="M121 5V48" stroke="#928365"/><text x="135" y="19" font-size="13" fill="#f1bd68">${h.name} · ${h.guided ? '老斥候带路' : '援兵接近'}</text><text x="135" y="40" font-size="15" font-weight="bold" fill="#fff1c5">${label}</text></svg>`
+  return `<svg class="support-scene" role="img" aria-label="${h.name} · ${label} · ${through} 人通过" viewBox="0 0 360 64">
+    <rect width="360" height="64" fill="#263634"/>
+    <text x="8" y="24" font-size="13" fill="#ffce84">${h.name} · ${h.guided ? '老兵带路' : '援兵接近'}</text>
+    <text x="8" y="47" font-size="14" fill="#fff7db" font-weight="bold">${label}</text>
+    ${lanes}${intercept}</svg>`
 }
 function supportScene(r) {
   const h = r.support
   if (!h) return ''
-  if (h.column) return approach(h)
   const label = h.cut
     ? `斥候截援 · ${h.name} ${h.count} 人未入阵`
     : `${h.name} ${h.count} 人增援 · ${h.alone} → ${r.plan.enemy}`
@@ -115,6 +128,8 @@ function supportScene(r) {
   return `<svg class="support-scene" aria-label="${label}" viewBox="0 0 360 30"><rect width="360" height="30" fill="#37382e"/>${tip}<g class="reserves">${soldiers}</g><text fill="#fff5ce" x="110" y="20" font-size="14" font-weight="bold">${label}</text></svg>`
 }
 function scene(r, animate = false) {
+  if (r.support?.column)
+    return `<div class="vg-joint${animate ? ' vg-run' : ''}">${approach(r.support)}${vanguardScene(r, animate)}</div>`
   return supportScene(r) + clash(r, animate)
 }
 function clash(r, animate = false) {
@@ -133,7 +148,9 @@ function clash(r, animate = false) {
   return `<svg class="battle-scene ${escaped ? 'escape' : r.plan.stance} ${r.plan.skill ?? r.plan.tactic ?? ''}" aria-label="${r.us.name}与${r.them.name}，${action(r)}${outcome(r)}" viewBox="0 0 360 90"><rect width="360" height="90" fill="#cbb98b"/><circle cx="184" cy="24" fill="#fce4a8" r="14"/>${backdrop}<path d="M0 49Q82 60 176 52T360 53V90H0Z" fill="#8f8859"/><ellipse cx="180" cy="76" rx="166" ry="7" opacity=".22"/>${line(r.us, false, r.plan.outcome !== 'win')}${line(r.them, true, r.plan.outcome === 'win')}${r.plan.tactic === 'line' ? '<path class="wall" d="M146 43v27l9 5 9-5V43Zm18 0v27l9 5 9-5V43Z" fill="#356957" stroke="#fde8ab" stroke-width="2"/>' : ''}${escaped ? '' : '<path class="spark" d="M180 20l5 22 19 -9 -14 16 12 12 -20 -6 -7 19 -3 -21 -20 7 14 -14 -8 -15 14 7Z" fill="#fff5ae"/>'}</svg>`
 }
 function changes(r) {
-  const hurt = r.us.ranks.filter((u) => u.hurt).map((u) => u.name + '伤休 ' + u.hurt + ' 日')
+  const hurt = r.us.ranks.flatMap((u, i) =>
+    u.hurt ? ['第' + (i + 1) + '位' + u.name + '伤休 ' + u.hurt + ' 日'] : [],
+  )
   const goodsDelta = Object.entries(r.cargo).map(([k, n]) => goods[k] + ' ' + signed(n))
   const xp = r.us.ranks.filter((u) => u.gain).length
   return (
@@ -149,13 +166,14 @@ function changes(r) {
   )
 }
 function banner(r, btn, animate) {
-  return `<div class="sub"><div>${head(r)}</div>${btn(animate ? '跳过' : '收起', 'hideFight')}</div>${animate ? scene(r, true) : openingLabel(r.opening)}${wagon(r.convoy)}${distinctive(r)}<div>${changes(r)}</div><div class="sub">${btn('战后详情', 'detail', r.tick)}${btn('回放', 'replay', r.tick)}</div>`
+  return `<div class="sub"><div>${head(r)}</div>${btn(animate ? '跳过' : '收起', 'hideFight')}</div>${animate || r.support?.column ? scene(r, animate) : openingLabel(r.opening)}${wagon(r.convoy)}${distinctive(r)}<div>${changes(r)}</div><div class="sub">${btn('战后详情', 'detail', r.tick)}${btn('回放', 'replay', r.tick)}</div>`
 }
 function listArmy(side, lead) {
+  let relief = 0
   return side.ranks
     .map(
       (u, i) =>
-        `<div class="row"><span>${u.support ? u.support + '援兵 · ' : ''}${u.name}${u.decisive ? ' · 首次扭转战局' : ''}${i === lead ? (u.main ? ' · 先锋兼主阵' : ' · 先锋') : ''}${u.field ? '' : u.cut ? ' · 截援，未进主阵' : u.wound ? ' · 伤休中' : ' · 未参战'}${u.hurt ? '<b class="bad"> · 伤休 ' + u.hurt + ' 日</b>' : ''}</span>${u.gain ? `实战 ${u.xp} → ${u.xp + u.gain}${u.promoted ? '<strong>战力 +' + u.promoted + '</strong>' : ''}` : '—'}</div>`,
+        `<div class="row"><span>${u.support ? u.support + ' · 援' + ++relief : '第' + (i + 1) + '位'}${u.name}${u.decisive ? ' · 首次扭转战局' : ''}${i === lead ? (u.main ? ' · 先锋兼主阵' : ' · 先锋') : ''}${u.field ? '' : u.cut ? ' · 截援，未进主阵' : u.wound ? ' · 伤休中' : ' · 未参战'}${u.hurt ? '<b class="bad"> · 伤休 ' + u.hurt + ' 日</b>' : ''}</span>${u.gain ? `实战 ${u.xp} → ${u.xp + u.gain}${u.promoted ? '<strong>战力 +' + u.promoted + '</strong>' : ''}` : '—'}</div>`,
     )
     .join('')
 }
@@ -228,6 +246,7 @@ function combatPanel(w, a, btn, chosen, reduce) {
  <div class="still">${scene(r)}</div>${openingDetail(r)}
  <p>${r.flank ? '一名卫士分兵封路。' : ''}${status}。${unused}</p>
  <p>${r.summary}${r.defense ?? ''}</p><strong>${changes(r)}</strong>
+ ${coordinationReview(r)}
  ${distinctive(r)}${rematchView(w, a, r, btn)}
  ${convoyReview(r.convoy)}
  ${supportReview(r)}
@@ -240,6 +259,7 @@ function combatPanel(w, a, btn, chosen, reduce) {
  ${extra.length ? '<h3>保留的合击</h3>' + extra.map((f) => btn('第 ' + f.tick + ' 刻　' + head(f), 'battle', f.tick, 'wide ' + (f === r ? 'active' : ''))).join('') : ''}
  ${w.pastConvoy ? '<h3>上次护货改令</h3>' + btn('第 ' + w.pastConvoy.tick + ' 刻 · ' + w.pastConvoy.convoy.name, 'battle', w.pastConvoy.tick, 'wide ' + (r === w.pastConvoy ? 'active' : '')) : ''}
  ${w.pastDecisive ? '<h3>新成员的关键一战</h3>' + btn('第 ' + w.pastDecisive.tick + ' 刻 · ' + head(w.pastDecisive), 'battle', w.pastDecisive.tick, 'wide') : ''}
+ ${w.pastPair ? btn('上次双人配合 · 第 ' + w.pastPair.tick + ' 刻', 'battle', w.pastPair.tick, 'wide') : ''}
  <h3>最近交锋 · 最多保留 12 场</h3>${recent.map((f) => btn('第 ' + f.tick + ' 刻　' + head(f), 'battle', f.tick, 'wide ' + (f === r ? 'active' : ''))).join('')}`
 }
 export { banner, combatPanel, head, changes }

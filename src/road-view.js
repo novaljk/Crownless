@@ -1,3 +1,5 @@
+import { nextRankPair } from './coordination-growth.js'
+import { coordinationStatus, assigned, coordinationOptions } from './coordination-view.js'
 import { patrolPreview } from './world.js'
 import { stepPanel } from './sidestep-view.js'
 import { mastery } from './mastery.js'
@@ -86,9 +88,14 @@ function travelView(w, a, preview) {
       j.step = patrolPreview(w)
       if (j.step) {
         const orders = { ...a, ...j.step.change?.change }
+        // A crossing can move the encounter onto a different terrain.
+        delete j.coordination
         Object.assign(j, jointPlan(orders, j.lead, j.ally, j.step.field, w.counter))
       }
     }
+    if (j.plan.outcome === 'loss')
+      j.pairGrowth = nextRankPair(a, j.lead, j.ally, j.step?.field ?? j.to, w.counter)
+    if (j.step) j.step.coordination = j.coordination ?? j.step.change?.coordination
     j.drill = drillOffer(w, { ...a, ...j.step?.change?.change }, j)
   }
   const to = preview ?? sight.joint?.step?.to ?? sight.joint?.step?.direct ?? a.goal ?? a.freight?.to
@@ -123,10 +130,25 @@ function warning(a, b, path, btn, manual) {
   return `<div class="warning"><span>${path.length ? (offroad ? '若被追击 · ' : '沿线 · ') + '第 ' + Math.max(1, step) + ' 步可能遇敌' : '附近敌情'} · ${b.name}</span>${btn('查看敌旗', 'entity', b.id)}<span>接战预估 · ${forecast(a, b, pos)}</span></div>${manual && pos ? formationPanel(a, btn, b, pos) : ''}`
 }
 export function formationComparison(j) {
+  const comparison = compareOrders(j)
+  return j.step?.to ? '若留在原路 · ' + comparison.replace('▶ ', '') : comparison
+}
+function compareOrders(j) {
   const result = (plan) =>
     `${plan.strength}∶${plan.enemy} ${{ win: '胜', loss: '败', escape: '脱离' }[plan.outcome]}${plan.injury || plan.opening?.injury ? ' · 有伤' : ''}`
   if (!j.options)
     return `${j.cut ? '' : '▶ '}全队 ${result(j.hold)}　${j.cut ? '▶ ' : ''}截援 ${j.split ? result(j.split) : '无可派斥候'}`
+  const c = j.coordination ?? j.step?.change?.coordination
+  if (c?.both) {
+    return [
+      '原阵 ' + result(c.prior),
+      '只换阵 ' + result(c.onlyFormation),
+      '只截援 ' + result(c.onlyCut),
+      '▶ 合用 ' + result(j.plan),
+    ]
+      .map((x) => '<span class="joint-pick">' + x + '</span>')
+      .join('　')
+  }
   const role = j.chosen?.role ?? j.role
   return [
     `${!role ? '▶ ' : ''}全队 ${result(j.hold)}`,
@@ -157,18 +179,21 @@ function responsePanel(a, btn, joint) {
       ? `派第 ${chosen.index + 1} 位${roles[chosen.role].name}`
       : order === 'safe'
         ? safeReason(joint)
-        : order === 'turn'
-          ? '没有更合算的胜法，保留全队'
-          : order === 'hold'
-            ? '保留全队'
-            : '无人可派，保留全队'
+        : order === 'coordinate'
+          ? (joint.coordination?.label ?? '未触发协同，保留全队')
+          : order === 'turn'
+            ? '没有更合算的胜法，保留全队'
+            : order === 'hold'
+              ? '保留全队'
+              : '无人可派，保留全队'
     text = `<div class="cut-orders"><strong>敌军集结点 · ${points[to].name}</strong>
     <p>${lead.name}主攻。${ally.name}派${column}增援。${combined.guided ? '敌军记得曾在这种地形受阻，改由老斥候带路。' : ''}须两队都接触才合击。迎面交错优先记本团所在的野外路点，战场地形变化会影响拦截。预估不含赏金。</p>
-    <div class="${chosen ? '' : 'picked'}"><b>全队</b> · ${forecast({ ...a, ...joint.step?.change?.change }, combined, field)}</div>
+    <div class="${chosen ? '' : 'picked'}"><b>${(joint.coordination ?? joint.step?.change?.coordination)?.changed ? '只换阵，不截援' : '全队'}</b> · ${forecast(assigned(a, joint), combined, field)}</div>
     ${options.map((o) => `<div class="${o === chosen ? 'picked' : ''}"><b>第 ${o.index + 1} 位${roles[o.role].name} · 拦下 ${o.test.blocked}/${combined.supportIndices.length}</b><br>${forecast(o.front, o.enemy, field)}<br><small>分兵后斥候数 · 我 ${stats(o.front).scouts} / 敌 ${stats(o.enemy).scouts}</small><details><summary>截援 ${o.test.score} · 全拦需 ${o.test.opposition}</summary>${o.test.reason}</details></div>`).join('')}
+    ${coordinationStatus(a, joint, btn)}
     <strong>当前 · ${selected}</strong>${drillInfo(joint, btn)}</div>`
   }
-  return `<h3>应对合击 · ${responses[order]}</h3>${stepPanel(a, joint, btn)}${text}<div class="chips cut-switches">${switches}</div><p>${instructions}</p>`
+  return `<h3>应对合击 · ${responses[order]}</h3>${stepPanel(a, joint, btn)}${text}<div class="chips cut-switches">${switches}</div>${coordinationOptions(a)}<p>${instructions}</p>`
 }
 function safeReason(j) {
   if (j.hold.outcome === 'win' && !j.hold.injury && !j.hold.opening?.injury) return '全队已能无伤胜'

@@ -148,6 +148,16 @@ export function absenceView(data, w) {
         delta('convoyValue') +
         ' G，不计收入）',
     )
+  if (delta('coordinated'))
+    result.push(
+      '协同迎战 ' +
+        delta('coordinated') +
+        ' 次，自动 ' +
+        delta('autoCoordinated') +
+        ' 次，双人配合转胜 ' +
+        delta('pairedWins') +
+        ' 次',
+    )
   if (delta('sidesteps')) result.push('巡路侧撤 ' + delta('sidesteps') + ' 次')
   if (delta('playerJoint'))
     result.push('遭合击 ' + delta('playerJoint') + ' 次，截援 ' + delta('playerCuts') + ' 次')

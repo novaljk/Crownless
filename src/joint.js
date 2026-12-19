@@ -1,3 +1,5 @@
+import { fieldOrder, formations } from './formations.js'
+import { terrainAt } from './terrain.js'
 import { rally } from './rally.js'
 import { reinforce, breakThrough, settleSupport, rememberCut } from './reinforcement.js'
 import { containment } from './contain.js'
@@ -6,6 +8,7 @@ const responses = {
   hold: '全队迎战',
   safe: '择机截援',
   turn: '同伤转胜',
+  coordinate: '协同迎战',
   split: '派斥候截援',
   guard: '派卫士截援',
 }
@@ -41,7 +44,7 @@ function detachment(a, lead, combined, pos, role) {
   const plan = previewBattle(front, enemy, a.stance, pos)
   return { role, index: a.units.indexOf(u), test, plan, front, enemy }
 }
-function jointPlan(a, lead, ally, pos, counter = true) {
+function fixedPlan(a, lead, ally, pos, counter = true) {
   const combined = reinforce(lead, ally, counter ? pos : null, a.id)
   if (!combined) return null
   const hold = previewBattle(a, combined, a.stance, pos)
@@ -92,6 +95,88 @@ function jointPlan(a, lead, ally, pos, counter = true) {
     plan: chosen?.plan ?? hold,
   }
 }
+// Compare complete formations against the same two companies. Do not add a
+// second vanguard to a depleted line or count the interceptor in its power.
+function coordinatedPlan(
+  a,
+  lead,
+  ally,
+  pos,
+  counter = true,
+  base = fixedPlan(a, lead, ally, pos, counter),
+) {
+  if (base?.plan.outcome !== 'loss') return null
+  const current = fieldOrder(a, pos)
+  const choices = []
+  for (const formation of Object.keys(formations)) {
+    const match =
+      formation === current
+        ? base
+        : fixedPlan({ ...a, formation, response: 'hold' }, lead, ally, pos, counter)
+    for (const slot of [null, ...match.options]) {
+      const plan = slot?.plan ?? match.hold
+      if (!safeWin(plan) || (slot && !slot.test.blocked)) continue
+      // No false "combo" when the one scout was sent away before the duel.
+      if (formation !== 'line' && !plan.opening?.result) continue
+      const response = slot?.role === 'scout' ? 'split' : slot ? 'guard' : 'hold'
+      const changed = current !== formation
+      const changes = Number(changed) + Number((slot?.role ?? null) !== (base.chosen?.role ?? null))
+      choices.push({ match, formation, response, changed, slot, changes, plan })
+    }
+  }
+  choices.sort(
+    (x, y) =>
+      Number(!!x.plan.tactic) - Number(!!y.plan.tactic) ||
+      Number(!!x.slot) - Number(!!y.slot) ||
+      x.changes - y.changes ||
+      Number(x.changed) - Number(y.changed) ||
+      (y.slot?.test.blocked ?? 0) - (x.slot?.test.blocked ?? 0),
+  )
+  if (!choices.length) return null
+  const { formation, response, changed, match, slot, plan } = choices[0]
+  const change = { formation, response }
+  const effort = slot ? base.options.find((o) => o.role === slot.role).plan : base.hold
+  const prior = base.plan
+  const front = slot?.front ?? a
+  const index = plan.opening?.result ? a.units.indexOf(front.units[plan.opening.lead]) : null
+  const label = [
+    changed ? formations[formation] : '',
+    slot ? (slot.role === 'guard' ? '卫士' : '斥候') + '截援' : base.cut ? '全队迎战' : '',
+  ]
+    .filter(Boolean)
+    .join('＋')
+  const coordination = {
+    auto: a.response === 'coordinate' && !!a.fieldWins?.[terrainAt(pos)],
+    label,
+    changed,
+    cut: !!slot,
+    formation,
+    from: current,
+    both: !!(
+      slot &&
+      changed &&
+      match.hold.outcome !== 'win' &&
+      effort.outcome !== 'win' &&
+      plan.opening?.bonus > 0
+    ),
+    prior: projection(prior),
+    onlyFormation: projection(match.hold),
+    onlyCut: projection(effort),
+    lead: index,
+    interceptor: slot?.index ?? null,
+    blocked: slot?.test.blocked ?? 0,
+  }
+  return { change, coordination, plan }
+}
+
+function jointPlan(a, lead, ally, pos, counter = true) {
+  const base = fixedPlan(a, lead, ally, pos, counter)
+  if (a.response !== 'coordinate' || !a.fieldWins?.[terrainAt(pos)]) return base
+  const pick = coordinatedPlan(a, lead, ally, pos, counter, base)
+  if (!pick) return base
+  const solved = fixedPlan({ ...a, ...pick.change }, lead, ally, pos, counter)
+  return { ...solved, coordination: pick.coordination }
+}
 function projection({ strength, enemy, outcome, injury, opening, stance, skill, tactic }) {
   return {
     strength,
@@ -122,9 +207,11 @@ function settleJoint(w, a, b, ally, joint, pos, trace, winner, lonePower) {
     alone: lonePower,
   }
   let report = guided ? `${ally.name}记得上次受阻，改派斥候带路。` : ''
-  if (chosen) {
+  if (chosen || joint.coordination) {
     a.cash = front.cash
     if (joint.plan.tactic) a.kit = front.kit
+  }
+  if (chosen) {
     const u = a.units[chosen.index]
     h.role = chosen.role
     h.index = chosen.index
@@ -179,4 +266,4 @@ function contactAlly(joint, pairs) {
   if (![lead, ally].every((b) => pairs.some(([a, r]) => a === target && r === b))) return null
   return (a, b) => (a === target && b === lead && !ally.cooldown && !ally.breakaway ? ally : null)
 }
-export { settleJoint, responses, jointPlan, meetingPlan, contactAlly }
+export { coordinatedPlan, settleJoint, responses, jointPlan, meetingPlan, contactAlly }

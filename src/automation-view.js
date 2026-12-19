@@ -4,7 +4,7 @@ import { rebuildStatus } from './rebuild-view.js'
 import { roles } from './company.js'
 import { priceFor } from './rebuild.js'
 import { regroupAtGate } from './cover.js'
-import { jointReports, lastConvoy, lastDecisive } from './combat-log.js'
+import { lastPair, jointReports, lastConvoy, lastDecisive } from './combat-log.js'
 import { terrainAt, terrainNames } from './terrain.js'
 import { points, towns } from './map.js'
 import { goods } from './market.js'
@@ -146,6 +146,16 @@ function result(r) {
   if (r.wins || r.losses) parts.push(r.wins + ' 胜 ' + r.losses + ' 负')
   if (r.escapes) parts.push('脱离 ' + r.escapes + ' 次')
   if (r.sidesteps) parts.push('侧撤 ' + r.sidesteps + ' 次')
+  if (r.coordinated)
+    parts.push(
+      '协同迎战 ' +
+        r.coordinated +
+        ' 次，其中自动 ' +
+        (r.autoCoordinated ?? 0) +
+        ' 次，换阵与截援缺一不可 ' +
+        (r.pairedWins ?? 0) +
+        ' 次',
+    )
   if (r.joint)
     parts.push('遭合击 ' + r.joint + ' 次，截援 ' + r.cuts + ' 次，合计胜 ' + r.jointWins + ' 场')
   if (r.attempted)
@@ -248,16 +258,20 @@ export function automationView(w, btn, pick) {
   if (!a) return ''
   const { current, previous } = w.automation ?? {}
   const decisive = lastDecisive(w)
+  const pair = lastPair(w)
   const cover = current?.convoyCommits && lastConvoy(w)
   const active = current ?? (Object.hasOwn(labels, a.mode) ? { mode: a.mode } : null)
   const [now, regular] = active ? status(w, a) : []
-  const next = pick?.change
-    ? '仅此战改用' + pick.change.label
-    : pick?.to
-      ? (pick.manual ? '奉令' : '自动') + '侧撤至' + place(pick.to) + '，随后续巡'
-      : pick
-        ? '按原令迎战 → ' + place(pick.direct)
-        : regular
+  const next =
+    pick?.coordination?.auto && !pick?.to
+      ? '自动协同 · ' + pick.coordination.label
+      : pick?.change
+        ? '仅此战改用' + pick.change.label
+        : pick?.to
+          ? (pick.manual ? '奉令' : '自动') + '侧撤至' + place(pick.to) + '，随后续巡'
+          : pick
+            ? '按原令迎战 → ' + place(pick.direct)
+            : regular
   const head = active
     ? `<div><strong>${labels[active.mode][0]}</strong> · ${now}</div>
        <div class="muted">下一步 · ${next}</div>
@@ -267,6 +281,18 @@ export function automationView(w, btn, pick) {
   return (
     head +
     stepHistory(w, btn) +
+    (btn && current && pair?.tick > current.start
+      ? btn(
+          '第 ' +
+            pair.tick +
+            ' 刻 · ' +
+            (pair.coordination.auto ? '自动' : '单次') +
+            '协同 · 两人配合转胜 ›',
+          'detail',
+          pair.tick,
+          'wide pair-history',
+        )
+      : '') +
     (btn && current && decisive?.tick > current.start
       ? btn(
           '第 ' + decisive.tick + ' 刻 · ' + roles[decisive.decisive.role].name + '首次扭转战局 ›',

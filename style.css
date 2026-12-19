@@ -382,6 +382,15 @@
   cursor: pointer;
 }
 .step-trail { color: #92ead6; }
+.pair-note {
+  border-left: 3px solid var(--gold);
+  background: #373a2a;
+  color: #ffedc4;
+  padding: 7px 10px;
+  line-height: 1.65;
+  margin: 5px 0;
+}
+.pair-note button { margin: 3px 0 0 4px; }
 .step-locate {
   float: right;
   margin: 0 0 3px 6px;
